@@ -12,6 +12,7 @@
     <div class="nav-label">BIBLIOTECA</div>
     <nav id="nav">
       <button class="nav-item active" data-page="collection"><span class="nav-icon">▦</span>Colección</button>
+      <button class="nav-item" data-page="folders"><span class="nav-icon">▣</span>Carpetas</button>
       <button class="nav-item" data-page="decks"><span class="nav-icon">▤</span>Mis decks<span class="nav-count" id="deck-count">—</span></button>
       <button class="nav-item" data-page="activity"><span class="nav-icon">↻</span>Actividad</button>
     </nav>
@@ -35,15 +36,21 @@
         <section class="inventory-panel">
           <div class="panel-heading"><div><h2>Inventario</h2><p id="inventory-description">Todas tus cartas organizadas en un solo lugar.</p></div><div class="view-switch" aria-label="Vista de inventario"><button id="table-view" class="selected" title="Vista de tabla">☷</button><button id="grid-view" title="Vista de cartas">▦</button></div></div>
           <div class="game-tabs" id="game-tabs"><button class="active" data-game="all">Todos los juegos</button><button data-game="mtg"><span class="game-dot magic"></span>Magic</button><button data-game="gun"><span class="game-dot gundam"></span>Gundam</button></div>
-          <div class="filters"><label class="search-field"><span>⌕</span><input id="search" type="search" placeholder="Buscar carta, código o edición..." aria-label="Buscar cartas"></label><select id="status-filter" aria-label="Estado"><option value="all">Todas las ubicaciones</option><option value="available">Disponibles</option><option value="deck">En deck</option><option value="collection">Colección</option></select><select id="set-filter" aria-label="Edición"><option value="all">Todas las ediciones</option></select><select id="sort-filter" aria-label="Orden"><option value="name">Nombre A–Z</option><option value="quantity">Mayor cantidad</option><option value="value">Mayor precio unit.</option><option value="set">Edición</option></select></div>
+          <div class="filters"><label class="search-field"><span>⌕</span><input id="search" type="search" placeholder="Buscar carta, código o edición..." aria-label="Buscar cartas"></label><select id="status-filter" aria-label="Estado"><option value="all">Todos los estados</option><option value="available">Disponibles</option><option value="deck">En deck</option><option value="collection">Colección</option></select><select id="location-filter" aria-label="Carpeta o deck"><option value="all">Todas las listas</option></select><select id="set-filter" aria-label="Edición"><option value="all">Todas las ediciones</option></select><select id="sort-filter" aria-label="Orden"><option value="name">Nombre A–Z</option><option value="quantity">Mayor cantidad</option><option value="value">Mayor precio unit.</option><option value="set">Edición</option></select></div>
           <div class="results-bar"><span id="result-count">Cargando inventario...</span><span id="result-quantity"></span></div>
           <div id="inventory-results"></div>
+          <div class="pagination" id="pagination" hidden><button class="button secondary" id="previous-page">‹ Anterior</button><span id="page-number"></span><button class="button secondary" id="next-page">Siguiente ›</button></div>
         </section>
       </section>
+      <section id="folders-page" hidden>
+        <div class="page-heading"><div><div class="eyebrow">ORGANIZACIÓN</div><h1>Mis carpetas<span class="accent">.</span></h1><p>Clasifica las cartas por juego, edición, intercambio o colección.</p></div><button class="button primary" id="new-folder">＋ Nueva carpeta</button></div>
+        <div class="deck-grid" id="folder-grid"></div>
+        <section class="inventory-panel" id="folder-detail" hidden><div class="panel-heading"><div><h2 id="folder-title"></h2><p id="folder-description"></p></div><div class="list-actions"><button class="button secondary" id="edit-folder">Editar nombre</button><button class="button primary" id="add-folder-cards">＋ Añadir cartas</button></div></div><div id="folder-rows"></div></section>
+      </section>
       <section id="decks-page" hidden>
-        <div class="page-heading"><div><div class="eyebrow">MAZOS FÍSICOS</div><h1>Mis decks<span class="accent">.</span></h1><p>Explora los mazos de Magic y Gundam registrados en Sorted.</p></div></div>
+        <div class="page-heading"><div><div class="eyebrow">MAZOS FÍSICOS</div><h1>Mis decks<span class="accent">.</span></h1><p>Crea mazos y asigna copias de las cartas de tu colección.</p></div><button class="button primary" id="new-deck">＋ Nuevo deck</button></div>
         <div class="deck-grid" id="deck-grid"></div>
-        <section class="inventory-panel" id="deck-detail" hidden><div class="panel-heading"><div><h2 id="deck-title"></h2><p id="deck-description"></p></div><span class="badge" id="deck-tag"></span></div><div class="deck-stats" id="deck-stats"></div><div id="deck-composition"></div><div id="deck-rows"></div></section>
+        <section class="inventory-panel" id="deck-detail" hidden><div class="panel-heading"><div><h2 id="deck-title"></h2><p id="deck-description"></p></div><div class="list-actions"><span class="badge" id="deck-tag"></span><button class="button secondary" id="edit-deck">Editar deck</button><button class="button primary" id="add-deck-cards">＋ Añadir cartas</button></div></div><div class="deck-stats" id="deck-stats"></div><div id="deck-composition"></div><div id="deck-rows"></div></section>
       </section>
       <section id="activity-page" hidden>
         <div class="page-heading"><div><div class="eyebrow">CONTROL DE DATOS</div><h1>Actividad<span class="accent">.</span></h1><p>Historial de importaciones, revisiones y sincronización de catálogos.</p></div></div>
@@ -53,6 +60,15 @@
     <footer class="main-footer">TCG Manager <span>·</span> Datos de cartas: <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a><span>·</span><a href="https://deckodex.com" target="_blank" rel="noreferrer">Deckodex</a></footer>
   </main>
   <dialog id="card-dialog" class="card-dialog"><div id="card-detail"></div><button class="close-dialog" id="close-card" aria-label="Cerrar detalle">×</button></dialog>
+  <dialog id="list-dialog" class="import-dialog">
+    <div class="dialog-head"><h2 id="list-dialog-title">Nueva lista</h2><button class="dialog-close" id="close-list" aria-label="Cerrar">×</button></div>
+    <form id="list-form"><label class="field-label" for="list-name">Nombre</label><input id="list-name" type="text" required maxlength="100" placeholder="Nombre de la lista"><label class="field-label" for="list-game">Juego</label><select id="list-game"><option value="mtg">Magic: The Gathering</option><option value="gun">Gundam Card Game</option></select><div id="format-field"><label class="field-label" for="list-format">Formato del deck</label><select id="list-format"></select></div><div class="dialog-actions"><button type="submit" class="button primary" id="save-list">Guardar</button></div><div id="list-error" class="error" role="alert"></div></form>
+  </dialog>
+  <dialog id="move-dialog" class="import-dialog move-dialog">
+    <div class="dialog-head"><h2>Mover cartas</h2><button class="dialog-close" id="close-move" aria-label="Cerrar">×</button></div>
+    <p>Las copias cambian de ubicación y siguen formando parte de tu inventario físico.</p>
+    <form id="move-form"><label class="field-label" for="move-search">Buscar en la colección</label><input id="move-search" type="search" placeholder="Nombre o número de carta"><label class="field-label" for="move-source">Carta y ubicación de origen</label><select id="move-source" required></select><div class="move-preview" id="move-preview"></div><label class="field-label" for="move-target">Destino</label><select id="move-target" required></select><div id="move-board-field"><label class="field-label" for="move-board">Sección del deck</label><select id="move-board"></select></div><label class="field-label" for="move-quantity">Cantidad de copias</label><input id="move-quantity" type="number" required min="1" step="1" value="1"><p id="move-availability"></p><div class="dialog-actions"><button class="button primary" type="submit" id="save-move">Mover copias</button></div><div id="move-error" class="error" role="alert"></div></form>
+  </dialog>
   <dialog id="import-dialog" class="import-dialog">
     <div class="dialog-head"><h2>Importar colección</h2><button class="dialog-close" id="close-import" aria-label="Cerrar">×</button></div>
     <p>Selecciona una exportación completa de Sorted con todas tus carpetas y decks.</p>

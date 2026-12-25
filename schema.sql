@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
 );
 INSERT OR IGNORE INTO schema_version VALUES (1);
 INSERT OR IGNORE INTO schema_version VALUES (2);
+INSERT OR IGNORE INTO schema_version VALUES (3);
 
 CREATE TABLE IF NOT EXISTS games (
   code TEXT PRIMARY KEY,
@@ -134,6 +135,32 @@ CREATE TABLE IF NOT EXISTS review_notes (
   note TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'resolved'))
 );
+
+-- Organización local sobre el inventario físico de la última instantánea.
+CREATE TABLE IF NOT EXISTS local_lists (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game TEXT NOT NULL REFERENCES games(code),
+  kind TEXT NOT NULL CHECK(kind IN ('Folder', 'Deck')),
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL,
+  format TEXT NOT NULL DEFAULT '',
+  UNIQUE(game, kind, name_key)
+);
+
+CREATE TABLE IF NOT EXISTS local_moves (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_location_id INTEGER NOT NULL REFERENCES locations(id),
+  printing_id INTEGER NOT NULL REFERENCES printings(id),
+  source_board TEXT NOT NULL,
+  condition TEXT NOT NULL,
+  target_list_id INTEGER REFERENCES local_lists(id),
+  target_location_id INTEGER REFERENCES locations(id),
+  target_board TEXT NOT NULL DEFAULT '',
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  CHECK((target_list_id IS NULL) <> (target_location_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS local_moves_source
+  ON local_moves(source_location_id, printing_id, source_board, condition);
 
 CREATE VIEW IF NOT EXISTS latest_import AS
   SELECT * FROM imports WHERE id = (SELECT MAX(id) FROM imports);

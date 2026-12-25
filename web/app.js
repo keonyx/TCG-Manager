@@ -7,7 +7,9 @@ const gameName = game => game === "mtg" ? "Magic" : "Gundam";
 const gameClass = game => game === "mtg" ? "magic" : "gundam";
 const dot = game => `<span class="game-dot ${gameClass(game)}"></span>`;
 const statusName = status => ({available:"Disponible", deck:"En deck", collection:"Colección"}[status] || status);
-const formatName = format => ({gun_standard:"Standard", mtg_commander:"Commander"}[format] || format || "Formato no registrado");
+const formatName = format => ({gun_standard:"Standard", gun_casual:"Casual", mtg_commander:"Commander",
+  mtg_standard:"Standard", mtg_pioneer:"Pioneer", mtg_modern:"Modern", mtg_pauper:"Pauper",
+  mtg_casual:"Casual"}[format] || format || "Formato no registrado");
 const fmt = new Intl.NumberFormat("es-CL");
 const money = minor => minor == null ? "—" : new Intl.NumberFormat("es-CL", {
   minimumFractionDigits: 2, maximumFractionDigits: 2
@@ -21,8 +23,11 @@ const safeUrl = value => {
   try { const url = new URL(value); return url.protocol === "https:" ? url.href : ""; }
   catch { return ""; }
 };
-let state = {rows:[], imports:[], warnings:[], reviews:[], runs:[], job:{status:"idle"}};
-let page = "collection", activeGame = "all", view = "table", selectedDeck = null, pollTimer;
+let state = {rows:[], lists:[], conflicts:[], imports:[], warnings:[], reviews:[], runs:[], job:{status:"idle"}};
+let page = "collection", activeGame = "all", view = "table", selectedDeck = null, selectedFolder = null, pollTimer;
+let editingList = null, listKind = "Folder", moveContext = {};
+let collectionPage = 0;
+const PAGE_SIZE = 50;
 
 function image(row, cssClass, eager = false) {
   const url = safeUrl(row.image_url);
@@ -34,29 +39,22 @@ function metric(label, icon, value, note) {
   return `<article class="metric"><div class="metric-label">${label}<span>${icon}</span></div><div class="metric-value">${fmt.format(value)}</div><div class="metric-note">${note}</div></article>`;
 }
 
-function deckKey(row) {
-  return JSON.stringify([row.game, row.location, row.parent_type, row.parent_name, row.format]);
-}
-
-function decks() {
-  const grouped = new Map();
-  state.rows.filter(row => row.status === "deck").forEach(row => {
-    const key = deckKey(row);
-    if (!grouped.has(key)) grouped.set(key, []);
-    grouped.get(key).push(row);
+function organizedLists(kind) {
+  return state.lists.filter(list => list.kind === kind).map(list => {
+    const rows = state.rows.filter(row => row.location_key === list.key);
+    return {...list, rows,
+      cover: rows.find(row => row.board === "Commander" && row.image_url) ||
+        rows.find(row => row.image_url && list.name.toLowerCase().split(/\s+/)
+          .every(word => row.card_name.toLowerCase().includes(word))) ||
+        rows.find(row => row.image_url) || rows[0]};
   });
-  return [...grouped.entries()].map(([key, rows]) => ({
-    key, rows, game: rows[0].game, name: rows[0].location, format: rows[0].format,
-    cover: rows.find(row => row.board === "Commander" && row.image_url) ||
-      rows.find(row => row.image_url && rows[0].location.toLowerCase().split(/\s+/)
-        .every(word => row.card_name.toLowerCase().includes(word))) ||
-      rows.find(row => row.image_url) || rows[0]
-  }));
 }
+const decks = () => organizedLists("Deck");
+const folders = () => organizedLists("Folder");
 
 function updateMetrics() {
   const rows = state.rows, magic = rows.filter(r => r.game === "mtg"), gundam = rows.filter(r => r.game === "gun");
-  const available = rows.filter(r => r.status === "available");
+  const available = rows.filter(r => r.status !== "deck");
   $("metrics").innerHTML = [
     metric("Cartas físicas", "▦", sum(rows), `${fmt.format(distinct(rows))} impresiones distintas`),
     metric("Magic: The Gathering", "✦", sum(magic), `${distinct(magic)} impresiones · ${decks().filter(d => d.game === "mtg").length} mazos`),
@@ -74,17 +72,23 @@ function updateSetFilter() {
   $("set-filter").innerHTML = '<option value="all">Todas las ediciones</option>' +
     sets.map(set => `<option value="${esc(set)}">${esc(set)}</option>`).join("");
   $("set-filter").value = sets.includes(old) ? old : "all";
+  const oldLocation = $("location-filter").value;
+  const lists = state.lists.filter(list => activeGame === "all" || list.game === activeGame);
+  $("location-filter").innerHTML = '<option value="all">Todas las listas</option>' +
+    lists.map(list => `<option value="${esc(list.key)}">${esc(list.name)} · ${gameName(list.game)}</option>`).join("");
+  $("location-filter").value = lists.some(list => list.key === oldLocation) ? oldLocation : "all";
 }
 
 function table(rows) {
   if (!rows.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
-  return `<div class="table-scroll"><table><thead><tr><th>Carta</th><th>Edición</th><th>Acabado</th><th>Ubicación</th><th>Copias</th><th>Precio unit.</th></tr></thead>
-  <tbody>${rows.map(row => `<tr data-card="${state.rows.indexOf(row)}" tabindex="0" role="button" aria-label="Abrir ${esc(row.card_name)}">
+  return `<div class="table-scroll"><table><thead><tr><th>Carta</th><th>Edición</th><th>Acabado</th><th>Ubicación</th><th>Copias</th><th>Precio unit.</th><th>Acción</th></tr></thead>
+  <tbody>${rows.map(row => `<tr data-card="${state.rows.indexOf(row)}" tabindex="0" aria-label="Abrir ${esc(row.card_name)}">
     <td><div class="card-cell">${image(row,"thumb")}<div><div class="card-name">${esc(row.card_name)}</div><div class="card-subtitle">${dot(row.game)} ${gameName(row.game)} · ${esc(row.rarity || "—")}</div></div></div></td>
     <td><span class="number">${esc(row.set_code)}</span><br><span class="muted">${esc(row.collector_number)}</span></td>
     <td>${esc(row.finish)}<br><span class="muted">${esc(row.condition)}</span></td>
     <td><span class="badge ${esc(row.status)}">${esc(statusName(row.status))}</span><br><span class="muted">${esc(row.location)}</span></td>
     <td class="number">${fmt.format(row.quantity)}</td><td class="price">${row.review_required ? '<span class="badge warning">Revisar</span>' : row.market_price_minor == null ? '<span class="muted">Sin precio</span>' : esc(money(row.market_price_minor) + (row.currency ? " " + row.currency : ""))}</td>
+    <td><button class="move-button" data-move="${state.rows.indexOf(row)}" title="Mover copias de ${esc(row.card_name)}">↔ Mover</button></td>
     </tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -100,8 +104,10 @@ function renderCollection() {
   let rows = [...state.rows];
   const search = $("search").value.trim().toLocaleLowerCase();
   const status = $("status-filter").value, set = $("set-filter").value, sort = $("sort-filter").value;
+  const location = $("location-filter").value;
   rows = rows.filter(row => (activeGame === "all" || row.game === activeGame)
-    && (status === "all" || row.status === status)
+    && (status === "all" || row.status === status || (status === "available" && row.status === "collection"))
+    && (location === "all" || row.location_key === location)
     && (set === "all" || row.set_code === set)
     && (!search || [row.card_name,row.set_name,row.set_code,row.collector_number,row.location,row.card_type]
       .some(value => String(value ?? "").toLocaleLowerCase().includes(search))));
@@ -113,23 +119,31 @@ function renderCollection() {
   $("result-quantity").textContent = `${fmt.format(sum(rows))} cartas físicas`;
   $("inventory-description").textContent = state.imports[0] && !state.imports[0].currency ?
     "Precios de Sorted · moneda sin confirmar" : "Cartas, impresiones y ubicaciones registradas.";
-  $("inventory-results").innerHTML = view === "grid" ? gallery(rows) : table(rows);
+  const totalPages = Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
+  collectionPage = Math.min(collectionPage,totalPages-1);
+  const visible = rows.slice(collectionPage*PAGE_SIZE,(collectionPage+1)*PAGE_SIZE);
+  $("inventory-results").innerHTML = view === "grid" ? gallery(visible) : table(visible);
+  $("pagination").hidden = totalPages===1;
+  $("page-number").textContent = `Página ${collectionPage+1} de ${totalPages}`;
+  $("previous-page").disabled=collectionPage===0;
+  $("next-page").disabled=collectionPage===totalPages-1;
 }
 
 function renderDecks() {
   const all = decks();
   if (!all.some(deck => deck.key === selectedDeck)) selectedDeck = all[0]?.key ?? null;
   $("deck-grid").innerHTML = all.length ? all.map((deck,index) =>
-    `<button class="deck-card ${deck.key === selectedDeck ? "active" : ""}" data-deck="${index}">${image(deck.cover,"deck-cover")}
+    `<button class="deck-card ${deck.key === selectedDeck ? "active" : ""}" data-deck="${index}">${image(deck.cover || {card_name:deck.name},"deck-cover")}
        <div><span class="card-subtitle">${dot(deck.game)} ${gameName(deck.game)}</span><h3>${esc(deck.name)}</h3>
-       <p>${esc(formatName(deck.format))}</p><span class="deck-quantity">${sum(deck.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
-    : '<div class="empty">Todavía no hay decks. Importa una colección desde Sorted.</div>';
+       <p>${esc(formatName(deck.format))} · ${deck.local ? "Local" : "Sorted"}</p><span class="deck-quantity">${sum(deck.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
+    : '<div class="empty">Todavía no hay decks. Crea uno o importa desde Sorted.</div>';
   const deck = all.find(d => d.key === selectedDeck);
   $("deck-detail").hidden = !deck;
   if (!deck) return;
   $("deck-title").textContent = deck.name;
-  $("deck-description").textContent = `${gameName(deck.game)} · ${formatName(deck.format)} · Cartas físicas registradas en Sorted`;
+  $("deck-description").textContent = `${gameName(deck.game)} · ${formatName(deck.format)} · ${deck.local ? "Creado en TCG Manager" : "Importado desde Sorted"}`;
   $("deck-tag").textContent = formatName(deck.format);
+  $("edit-deck").hidden = !deck.local;
   const boards = new Map(), types = new Map();
   deck.rows.forEach(row => {
     const board = row.board || "Sin sección";
@@ -141,6 +155,23 @@ function renderDecks() {
   $("deck-stats").innerHTML = metrics.map(([label,value]) => `<div class="deck-stat"><small>${esc(label)}</small><strong>${value}</strong></div>`).join("");
   $("deck-composition").innerHTML = `<div class="composition">${[...types].sort((a,b)=>b[1]-a[1]).map(([type,qty])=>`<span class="badge">${esc(type)} · ${qty}</span>`).join("")}</div>`;
   $("deck-rows").innerHTML = table(deck.rows);
+}
+
+function renderFolders() {
+  const all = folders();
+  if (!all.some(folder => folder.key === selectedFolder)) selectedFolder = all[0]?.key ?? null;
+  $("folder-grid").innerHTML = all.length ? all.map((folder,index) =>
+    `<button class="deck-card folder-card ${folder.key === selectedFolder ? "active" : ""}" data-folder="${index}">
+    <span class="folder-symbol ${gameClass(folder.game)}">▣</span><div><span class="card-subtitle">${dot(folder.game)} ${gameName(folder.game)}</span>
+    <h3>${esc(folder.name)}</h3><p>${folder.local ? "Carpeta local" : "Importada desde Sorted"}</p><span class="deck-quantity">${sum(folder.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
+    : '<div class="empty">Crea una carpeta para organizar tus cartas.</div>';
+  const folder = all.find(item => item.key === selectedFolder);
+  $("folder-detail").hidden = !folder;
+  if (!folder) return;
+  $("folder-title").textContent = folder.name;
+  $("folder-description").textContent = `${gameName(folder.game)} · ${sum(folder.rows)} cartas · ${folder.local ? "Carpeta local" : "Sorted"}`;
+  $("edit-folder").hidden = !folder.local;
+  $("folder-rows").innerHTML = table(folder.rows);
 }
 
 function event(title, content) {
@@ -156,7 +187,10 @@ function renderActivity() {
     activityBox("Catálogos externos", state.runs.map(row => event(dateLabel(row.completed_at || row.started_at),
       `${row.matched} coincidencias · ${row.unmatched} pendientes · ${row.errors} errores`)).join("")),
     activityBox("Revisiones abiertas", state.reviews.map(row => event(row.card_name,row.note)).join("")),
-    activityBox("Advertencias de la importación", state.warnings.map(row => event(row.code,row.detail)).join(""))
+    activityBox("Advertencias de la importación", state.warnings.map(row => event(row.code,row.detail)).join("")),
+    activityBox("Asignaciones pendientes", state.conflicts.map(item => `<div class="event"><strong>${esc(item.card_name)}</strong>
+      <p>${esc(item.destination)} · ${item.applied}/${item.requested} copias disponibles</p>
+      <button class="button secondary" data-resolve="${item.id}">Liberar ${item.missing} copias faltantes</button></div>`).join(""))
   ].join("");
 }
 
@@ -165,6 +199,7 @@ function render() {
   updateSetFilter();
   renderCollection();
   renderDecks();
+  renderFolders();
   renderActivity();
   $("sync-button").disabled = state.job.status === "running";
   $("sync-button").textContent = state.job.status === "running" ? "↻ Sincronizando…" : "↻ Sincronizar";
@@ -172,13 +207,14 @@ function render() {
 
 function setPage(next) {
   page = next;
-  ["collection","decks","activity"].forEach(name => $(name + "-page").hidden = name !== page);
+  ["collection","folders","decks","activity"].forEach(name => $(name + "-page").hidden = name !== page);
   document.querySelectorAll("[data-page]").forEach(button => button.classList.toggle("active",button.dataset.page === page));
-  $("breadcrumb").textContent = {collection:"Colección",decks:"Mis decks",activity:"Actividad"}[page];
+  $("breadcrumb").textContent = {collection:"Colección",folders:"Carpetas",decks:"Mis decks",activity:"Actividad"}[page];
 }
 
 function setGame(game) {
   activeGame = game;
+  collectionPage = 0;
   setPage("collection");
   document.querySelectorAll("#game-tabs [data-game], #games-nav [data-game]").forEach(button =>
     button.classList.toggle("active",button.dataset.game === game));
@@ -202,6 +238,140 @@ async function api(path, options = {}) {
 async function reload() {
   state = await api("/api/state");
   render();
+  if (state.conflicts.length) notice(`${state.conflicts.length} asignaciones requieren revisión. Consulta Actividad.`,true);
+}
+
+function postJson(path, data) {
+  return api(path,{method:"POST",headers:{"Content-Type":"application/json","X-TCG-Token":state.token},
+    body:JSON.stringify(data)});
+}
+
+const formats = {
+  mtg:[["mtg_commander","Commander"],["mtg_standard","Standard"],["mtg_modern","Modern"],
+    ["mtg_pioneer","Pioneer"],["mtg_pauper","Pauper"],["mtg_casual","Casual"]],
+  gun:[["gun_standard","Standard"],["gun_casual","Casual"]]
+};
+
+function updateFormats(value = "") {
+  const options = formats[$("list-game").value];
+  $("list-format").innerHTML = options.map(([key,label])=>`<option value="${key}">${label}</option>`).join("");
+  if (options.some(([key])=>key===value)) $("list-format").value=value;
+}
+
+function openList(kind, list = null) {
+  listKind = kind;
+  editingList = list;
+  $("list-form").reset();
+  $("list-error").textContent = "";
+  $("list-dialog-title").textContent = list ? "Editar " + (kind==="Deck" ? "deck" : "carpeta") :
+    (kind==="Deck" ? "Nuevo deck" : "Nueva carpeta");
+  $("list-name").value = list?.name || "";
+  $("list-game").value = list?.game || (activeGame === "gun" ? "gun" : "mtg");
+  $("list-game").disabled = Boolean(list);
+  $("format-field").hidden = kind !== "Deck";
+  updateFormats(list?.format);
+  $("list-dialog").showModal();
+}
+
+$("list-game").addEventListener("change",()=>updateFormats());
+$("close-list").addEventListener("click",()=>$("list-dialog").close());
+$("new-folder").addEventListener("click",()=>openList("Folder"));
+$("new-deck").addEventListener("click",()=>openList("Deck"));
+$("edit-folder").addEventListener("click",()=>openList("Folder",state.lists.find(item=>item.key===selectedFolder)));
+$("edit-deck").addEventListener("click",()=>openList("Deck",state.lists.find(item=>item.key===selectedDeck)));
+$("list-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  $("save-list").disabled=true; $("list-error").textContent="";
+  try {
+    const result=await postJson("/api/lists",{id:editingList?.id??null,kind:listKind,
+      name:$("list-name").value,game:$("list-game").value,format:$("list-format").value});
+    if(listKind==="Deck") selectedDeck=result.key;
+    else selectedFolder=result.key;
+    $("list-dialog").close();
+    await reload();
+    setPage(listKind==="Deck"?"decks":"folders");
+    notice(editingList?"Lista actualizada.":"Lista creada. Ya puedes añadir cartas.");
+  } catch(error) { $("list-error").textContent=error.message; }
+  finally { $("save-list").disabled=false; }
+});
+
+function openMove(context) {
+  moveContext=context;
+  $("move-form").reset();
+  $("move-error").textContent="";
+  $("move-search").disabled=Boolean(context.row);
+  $("move-source").disabled=Boolean(context.row);
+  $("move-target").disabled=Boolean(context.target);
+  refreshMoveSources();
+  $("move-dialog").showModal();
+}
+
+function refreshMoveSources() {
+  const search=$("move-search").value.trim().toLowerCase();
+  const target=state.lists.find(item=>item.key===moveContext.target);
+  const previous=$("move-source").value;
+  const rows=moveContext.row ? [moveContext.row] : state.rows.filter(row=>
+    target && row.game===target.game && row.location_key!==target.key && row.status!=="deck" &&
+    [row.card_name,row.collector_number,row.location].some(value=>String(value??"").toLowerCase().includes(search)));
+  $("move-source").innerHTML=rows.length ? rows.map(row=>
+    `<option value="${esc(row.stock_key)}">${esc(row.card_name)} · ${esc(row.collector_number)} · ${esc(row.finish)} · ${esc(row.location)} · ×${row.quantity}</option>`).join("")
+    : '<option value="">No hay cartas disponibles</option>';
+  if(rows.some(row=>row.stock_key===previous)) $("move-source").value=previous;
+  refreshMoveTargets();
+}
+
+function refreshMoveTargets() {
+  const row=state.rows.find(item=>item.stock_key===$("move-source").value);
+  const previous=$("move-target").value;
+  const targets=row ? state.lists.filter(item=>item.game===row.game &&
+    (item.key!==row.location_key || item.kind==="Deck") &&
+    (!moveContext.target || item.key===moveContext.target)) : [];
+  $("move-target").innerHTML=targets.length ? targets.map(item=>
+    `<option value="${esc(item.key)}">${item.kind==="Deck"?"Deck":"Carpeta"} · ${esc(item.name)}</option>`).join("")
+    : '<option value="">No hay destinos disponibles</option>';
+  if(targets.some(item=>item.key===previous)) $("move-target").value=previous;
+  if(moveContext.target) $("move-target").value=moveContext.target;
+  $("move-preview").innerHTML=row ? `${image(row,"thumb")}<div><strong>${esc(row.card_name)}</strong><span>${esc(row.set_code)} · ${esc(row.finish)} · ${esc(row.condition)}</span></div>` : "";
+  $("move-quantity").max=row?.quantity||0;
+  $("move-quantity").value=1;
+  $("move-availability").textContent=row ? `${row.quantity} copias disponibles en esta ubicación.` :
+    "Busca y selecciona una carta del mismo juego.";
+  refreshMoveBoard();
+}
+
+function refreshMoveBoard() {
+  const target=state.lists.find(item=>item.key===$("move-target").value);
+  const row=state.rows.find(item=>item.stock_key===$("move-source").value);
+  const isDeck=target?.kind==="Deck";
+  $("move-board-field").hidden=!isDeck;
+  const boards=target?.boards || [];
+  $("move-board").innerHTML=boards.map(board=>`<option>${board}</option>`).join("");
+  $("save-move").disabled=!row||!target;
+}
+
+$("add-deck-cards").addEventListener("click",()=>openMove({target:selectedDeck}));
+$("add-folder-cards").addEventListener("click",()=>openMove({target:selectedFolder}));
+$("move-search").addEventListener("input",refreshMoveSources);
+$("move-source").addEventListener("change",refreshMoveTargets);
+$("move-target").addEventListener("change",refreshMoveBoard);
+$("close-move").addEventListener("click",()=>$("move-dialog").close());
+$("move-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  $("save-move").disabled=true; $("move-error").textContent="";
+  try {
+    const result=await postJson("/api/move",{stock_key:$("move-source").value,
+      target:$("move-target").value,quantity:Number($("move-quantity").value),board:$("move-board").value});
+    $("move-dialog").close(); await reload();
+    notice(`${result.quantity} copias movidas a ${result.destination}.`);
+  } catch(error) { $("move-error").textContent=error.message; }
+  finally { $("save-move").disabled=false; }
+});
+
+async function resolveConflict(id) {
+  try {
+    await postJson("/api/resolve",{id}); await reload();
+    notice("Asignación pendiente actualizada.");
+  } catch(error) { notice(error.message,true); }
 }
 
 function cardDetail(row) {
@@ -220,15 +390,27 @@ function cardDetail(row) {
     ${row.rules_text ? `<h3>Texto de la carta</h3><p>${esc(row.rules_text)}</p>` : ""}
     ${review ? `<h3>Revisión física</h3><p>${esc(review.note)}</p>` : ""}
     ${row.catalog_issue ? `<h3>Incidencia de catálogo</h3><p>${esc(row.catalog_issue)}</p>` : ""}
+    <button class="button primary" data-move="${state.rows.indexOf(row)}">↔ Mover copias</button>
     </div></div>`;
   $("card-dialog").showModal();
 }
 
 document.addEventListener("click", event => {
+  const move = event.target.closest("[data-move]");
+  if (move) {
+    event.stopPropagation();
+    if ($("card-dialog").open) $("card-dialog").close();
+    openMove({row:state.rows[Number(move.dataset.move)]});
+    return;
+  }
   const card = event.target.closest("[data-card]");
   if (card) cardDetail(state.rows[Number(card.dataset.card)]);
   const deck = event.target.closest("[data-deck]");
   if (deck) { selectedDeck = decks()[Number(deck.dataset.deck)].key; renderDecks(); }
+  const folder = event.target.closest("[data-folder]");
+  if (folder) { selectedFolder = folders()[Number(folder.dataset.folder)].key; renderFolders(); }
+  const resolve = event.target.closest("[data-resolve]");
+  if (resolve) resolveConflict(Number(resolve.dataset.resolve));
   const nav = event.target.closest("[data-page]");
   if (nav) setPage(nav.dataset.page);
   const game = event.target.closest("[data-game]");
@@ -239,7 +421,11 @@ document.addEventListener("keydown", event => {
     event.preventDefault(); cardDetail(state.rows[Number(event.target.dataset.card)]);
   }
 });
-["search","status-filter","set-filter","sort-filter"].forEach(id => $(id).addEventListener(id === "search" ? "input" : "change",renderCollection));
+["search","status-filter","location-filter","set-filter","sort-filter"].forEach(id => $(id).addEventListener(id === "search" ? "input" : "change",()=>{
+  collectionPage=0; renderCollection();
+}));
+$("previous-page").addEventListener("click",()=>{ collectionPage=Math.max(0,collectionPage-1); renderCollection(); });
+$("next-page").addEventListener("click",()=>{ collectionPage++; renderCollection(); });
 ["table","grid"].forEach(mode => $(mode+"-view").addEventListener("click",() => {
   view=mode;
   ["table","grid"].forEach(item => $(item+"-view").classList.toggle("selected",item===view));

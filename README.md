@@ -19,7 +19,16 @@ py -3 gui.py
 
 La interfaz se abre en el navegador en `http://127.0.0.1:8765`. Permite consultar el inventario en tabla y galería, filtrar por juego, edición y disponibilidad, explorar los decks físicos y sus secciones, revisar el detalle de cada carta y consultar el historial de importaciones y sincronizaciones. Los botones de importación, sincronización y exportación utilizan la misma base SQLite y las reglas de las versiones anteriores.
 
-La edición física de cantidades y asignaciones se realiza en Sorted mediante exportaciones completas. La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servidor se detiene con Ctrl+C en su consola.
+La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servidor se detiene con Ctrl+C en su consola.
+
+### Organizar carpetas y decks
+
+- En **Carpetas**, crea una carpeta por juego, edita su nombre y utiliza **Añadir cartas** para clasificar copias libres.
+- En **Mis decks**, crea un deck de Magic o Gundam, elige su formato y añade cartas disponibles. Puedes editar los nombres y formatos de los mazos locales. También puedes modificar la composición de los decks importados de Sorted mediante movimientos.
+- En cualquier inventario o deck, usa **Mover** para cambiar la ubicación de una cantidad concreta de copias, incluso devolver cartas de un deck a una carpeta.
+- La interfaz valida el juego, la sección del deck y el stock disponible. La legalidad competitiva del deck queda pendiente de desarrollo.
+
+Sorted aporta las cantidades físicas y las ubicaciones originales de cada instantánea. TCG Manager almacena los movimientos locales en SQLite y los aplica sobre la última importación. Si una importación modifica el stock de origen, las copias faltantes aparecen en **Actividad > Asignaciones pendientes**, donde puedes liberar la cantidad faltante explícitamente. Los movimientos locales se exportan desde la interfaz. Las consultas CLI mantienen el historial de Sorted como fuente de origen. La organización local se guarda en TCG Manager y no se sincroniza con Sorted.
 
 ### Línea de comandos
 

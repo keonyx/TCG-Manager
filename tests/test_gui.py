@@ -102,6 +102,27 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(job["result"], result)
             sync.assert_called_once()
 
+    def test_create_list_and_move_via_http(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token), timeout=5):
+            pass
+
+        def post(path, data):
+            request = Request(self.url + path, data=json.dumps(data).encode(),
+                              headers={"X-TCG-Token":token, "Content-Type":"application/json"},
+                              method="POST")
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        target = post("/api/lists", {"kind":"Folder","game":"mtg","name":"Local"})["key"]
+        card = self.get_state()["rows"][0]
+        post("/api/move", {"stock_key":card["stock_key"],"target":target,
+                           "quantity":1,"board":""})
+        rows = self.get_state()["rows"]
+        self.assertEqual(sum(row["quantity"] for row in rows), 2)
+        self.assertEqual(next(row["quantity"] for row in rows if row["location"]=="Local"), 1)
+        self.assertEqual(next(row["quantity"] for row in rows if row["location"]=="Test Commander"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

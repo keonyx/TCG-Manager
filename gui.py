@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlsplit
 import webbrowser
 
 import catalog
+import organizer
 import tcg
 
 
@@ -52,7 +53,7 @@ class Application:
             job = dict(self.job)
         with closing(self.connect()) as db:
             db.execute("BEGIN")
-            rows = query_rows(db, "SELECT * FROM enriched_inventory ORDER BY game, card_name, location")
+            rows, lists, conflicts = organizer.inventory_state(db)
             imports = query_rows(db, "SELECT * FROM imports ORDER BY id DESC LIMIT 30")
             warnings = query_rows(db, "SELECT code, detail FROM import_warnings WHERE "
                                       "import_id=(SELECT MAX(id) FROM imports)")
@@ -60,7 +61,17 @@ class Application:
             runs = query_rows(db, "SELECT * FROM catalog_sync_runs ORDER BY id DESC LIMIT 10")
         return {"version": "0.3.0-dev", "token": self.token, "rows": rows,
                 "imports": imports, "warnings": warnings, "reviews": reviews,
-                "runs": runs, "job": job}
+                "runs": runs, "job": job, "lists": lists, "conflicts": conflicts}
+
+    def organize(self, operation, data):
+        if not self.write_lock.acquire(blocking=False):
+            raise RuntimeError("Hay otra operación en curso.")
+        try:
+            with closing(self.connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                return operation(db, data)
+        finally:
+            self.write_lock.release()
 
     def import_csv(self, name, raw, currency):
         if not self.write_lock.acquire(blocking=False):
@@ -102,11 +113,13 @@ class Application:
 
     def export(self):
         with closing(self.connect()) as db:
-            cursor = db.execute("SELECT * FROM enriched_inventory ORDER BY game, card_name")
+            db.execute("BEGIN")
+            rows, _, _ = organizer.inventory_state(db)
+            columns = [column[0] for column in db.execute("SELECT * FROM enriched_inventory LIMIT 0").description]
             buffer = io.StringIO(newline="")
-            writer = csv.writer(buffer)
-            writer.writerow([column[0] for column in cursor.description])
-            writer.writerows(cursor)
+            writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
         return buffer.getvalue().encode("utf-8-sig")
 
 
@@ -180,6 +193,17 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/sync":
                 app.start_sync()
                 self.send_json(202, {"status": "running"})
+            elif path in ("/api/lists", "/api/move", "/api/resolve"):
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 100000:
+                    raise ValueError("Solicitud de organización inválida.")
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("Solicitud de organización inválida.")
+                operations = {"/api/lists": organizer.save_list,
+                              "/api/move": organizer.move_cards,
+                              "/api/resolve": organizer.resolve_conflict}
+                self.send_json(200, app.organize(operations[path], data))
             else:
                 self.send_json(404, {"error": "Ruta no encontrada."})
         except (ValueError, csv.Error, RuntimeError) as error:

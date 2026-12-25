@@ -5,6 +5,9 @@
 - Primera interfaz gráfica local con inventario en tabla y galería, filtros, detalle de carta, decks físicos y composición, e historial.
 - Operaciones desde la interfaz para importar CSV completos, sincronizar catálogos y exportar el inventario enriquecido.
 - Servidor HTTP limitado a localhost y sin dependencias externas.
+- Creación y edición de carpetas y decks locales por juego, asignación y devolución de copias, y edición de la composición de decks importados.
+- Organización persistente sobre las instantáneas de Sorted, reconciliación de cantidades y avisos de asignaciones faltantes.
+- Paginación de inventario y filtro por carpeta o deck.
 
 ## 0.2.0
 
