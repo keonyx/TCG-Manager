@@ -91,7 +91,7 @@ class Application:
         finally:
             self.write_lock.release()
 
-    def start_sync(self):
+    def start_sync(self, refresh=False):
         if not self.write_lock.acquire(blocking=False):
             raise RuntimeError("Hay otra operación en curso.")
         with self.job_lock:
@@ -100,7 +100,7 @@ class Application:
         def worker():
             try:
                 with closing(self.connect()) as db:
-                    result = catalog.sync_catalog(db, self.db_path.parent / "cache")
+                    result = catalog.sync_catalog(db, self.db_path.parent / "cache", refresh=refresh)
                 job = {"status": "complete", "result": result}
             except Exception as error:
                 job = {"status": "error", "message": str(error)}
@@ -191,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
                                         raw, currency)
                 self.send_json(200, result)
             elif path == "/api/sync":
-                app.start_sync()
+                app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
                 self.send_json(202, {"status": "running"})
             elif path in ("/api/lists", "/api/move", "/api/resolve"):
                 size = int(self.headers.get("Content-Length", "0"))

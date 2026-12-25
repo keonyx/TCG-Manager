@@ -71,6 +71,8 @@ Scryfall verifica set, número de coleccionista, idioma, nombre y acabado. Decko
 
 La caché evita llamadas repetidas durante 24 horas para Scryfall y una hora para Deckodex. `--refresh` fuerza una consulta nueva. Si hay errores o coincidencias pendientes, `catalog-sync` devuelve código de salida 1 y registra las causas en `catalog_sync_issues`.
 
+Para inventarios con al menos 100 impresiones Magic se utiliza el catálogo masivo JSONL comprimido publicado por Scryfall. TCG Manager procesa únicamente las claves de la colección y conserva la descarga vigente en caché. Deckodex distingue el producto de reimpresión mediante su nombre de set, además del identificador exacto de la impresión y el nombre de carta. Los alias de edición confirmados se registran en los metadatos sin modificar el CSV de Sorted.
+
 La vista `enriched_inventory` y la exportación enriquecida incluyen metadatos, enlaces a sus fuentes, fecha de consulta y estado de sincronización (`matched`, `pending` o `unsynced`). Un resultado anterior permanece disponible si falla su actualización, marcado como pendiente. Los datos de catálogo provienen de [Scryfall](https://scryfall.com/docs/api) y [Deckodex](https://deckodex.com/developers), este último un catálogo comunitario no oficial.
 
 La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserva una copia de seguridad de tu SQLite antes de actualizar. Las carpetas `data/` y `dist/` se excluyen de Git.

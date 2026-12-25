@@ -181,11 +181,21 @@ function activityBox(title, contents) {
   return `<article class="activity-box"><h2>${esc(title)}</h2>${contents || '<p class="muted">Sin registros.</p>'}</article>`;
 }
 function renderActivity() {
+  const catalogRows = [...new Map(state.rows.map(row => [row.printing_id,row])).values()];
+  const coverage = ["mtg","gun"].map(game => {
+    const rows=catalogRows.filter(row=>row.game===game);
+    return event(gameName(game),`${rows.filter(row=>row.catalog_status==="matched").length}/${rows.length} impresiones verificadas`);
+  }).join("");
+  const pending = catalogRows.filter(row=>row.catalog_status!=="matched");
   $("activity-results").innerHTML = [
     activityBox("Importaciones de Sorted", state.imports.map(row => event(row.filename,
       `${dateLabel(row.imported_at)} · ${row.total_quantity} cartas · ${row.consolidated_rows} registros`)).join("")),
     activityBox("Catálogos externos", state.runs.map(row => event(dateLabel(row.completed_at || row.started_at),
       `${row.matched} coincidencias · ${row.unmatched} pendientes · ${row.errors} errores`)).join("")),
+    activityBox("Cobertura del catálogo", coverage),
+    activityBox("Impresiones pendientes", pending.map(row => event(
+      `${gameName(row.game)} · ${row.card_name} · ${row.set_code} ${row.collector_number}`,
+      row.catalog_issue || "Sin sincronizar")).join("")),
     activityBox("Revisiones abiertas", state.reviews.map(row => event(row.card_name,row.note)).join("")),
     activityBox("Advertencias de la importación", state.warnings.map(row => event(row.code,row.detail)).join("")),
     activityBox("Asignaciones pendientes", state.conflicts.map(item => `<div class="event"><strong>${esc(item.card_name)}</strong>

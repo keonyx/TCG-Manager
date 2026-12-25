@@ -1,20 +1,24 @@
 """Clientes sin dependencias para Scryfall y Deckodex."""
 
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 from pathlib import Path
+import re
+import shutil
 from tempfile import NamedTemporaryFile
 import time
 import unicodedata
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 
-USER_AGENT = "TCG-Manager/0.2.0"
+USER_AGENT = "TCG-Manager/0.3.0"
 SCRYFALL_BASE = "https://api.scryfall.com"
 DECKODEX_BASE = "https://deckodex.com/api/v1"
+BULK_THRESHOLD = 100
 
 
 class CatalogError(RuntimeError):
@@ -130,53 +134,146 @@ def _rules_from_scryfall(card):
 
 
 def fetch_scryfall(printing, fetcher, refresh=False):
-    set_code = printing["set_code"].lower()
+    set_code, _, language = scryfall_printing_key(printing)
     number = printing["collector_number"]
     url = "{}/cards/{}/{}".format(
         SCRYFALL_BASE, quote(set_code, safe=""), quote(number, safe="")
     )
-    language = printing["language"].lower()
-    language = "en" if language == "english" else language
     url += "/{}".format(quote(language, safe=""))
     card = fetcher.get(
         url,
         "scryfall/{}.json".format(hashlib.sha256(url.encode("utf-8")).hexdigest()),
         refresh=refresh,
     )
+    return match_scryfall(printing, card, getattr(fetcher, "fetched_at", None))
+
+
+def scryfall_key(set_code, number, language):
+    language = normalized(language)
+    return (normalized(set_code), normalized(number), "en" if language == "english" else language)
+
+
+def scryfall_printing_key(printing):
+    set_code = printing["set_code"]
+    # Wizards lists the extended-art Throne of Eldraine cards in ELD.
+    # Sorted exports the variants as VELD, with the original collector numbers.
+    if (normalized(set_code) == "veld"
+            and normalized(dict(printing).get("set_name")) == "throne of eldraine variants"):
+        set_code = "eld"
+    return scryfall_key(set_code, printing["collector_number"], printing["language"])
+
+
+def match_scryfall(printing, card, fetched_at):
+    set_code, number, language = scryfall_printing_key(printing)
     if not isinstance(card, dict):
         raise CatalogError("Respuesta Scryfall inválida")
     if card.get("object") == "error":
-        raise NotFound(card.get("details") or url)
+        raise NotFound(card.get("details") or "Scryfall no encontró la carta")
     if card.get("object") != "card" or not card.get("id"):
         raise CatalogError("Respuesta Scryfall sin identificador de carta")
     if (normalized(card.get("set")) != normalized(set_code)
             or normalized(card.get("collector_number")) != normalized(number)
             or normalized(card.get("lang")) != language):
         raise NotFound("Scryfall devolvió otra edición, número o idioma")
-    names = {normalized(card.get("name")), normalized(card.get("printed_name"))}
+    names = {normalized(card.get("name")), normalized(card.get("printed_name")),
+             normalized(card.get("flavor_name"))}
     for face in card.get("card_faces") or []:
-        names.update({normalized(face.get("name")), normalized(face.get("printed_name"))})
+        names.update({normalized(face.get("name")), normalized(face.get("printed_name")),
+                      normalized(face.get("flavor_name"))})
     if normalized(printing["card_name"]) not in names:
         raise NotFound("Scryfall devolvió otro nombre de carta")
+    physical_finish = normalized(printing["finish"])
+    special_finish = {"surge foil": "surgefoil", "galaxy foil": "galaxyfoil"}.get(physical_finish)
     finish = {"normal": "nonfoil", "nonfoil": "nonfoil", "foil": "foil",
-              "etched": "etched", "etched foil": "etched"}.get(normalized(printing["finish"]))
+              "etched": "etched", "etched foil": "etched"}.get(physical_finish)
+    if special_finish and special_finish in (card.get("promo_types") or []):
+        finish = "foil"
     if finish is None or finish not in (card.get("finishes") or []):
         raise NotFound("Acabado no confirmado por Scryfall: {}".format(printing["finish"]))
+    attributes = dict(card)
+    if normalized(printing["set_code"]) != set_code:
+        attributes["catalog_match"] = {
+            "source_set": printing["set_code"], "provider_set": card.get("set"),
+            "method": "verified_variant_set_alias",
+        }
     return {
         "provider": "scryfall",
-        "fetched_at": getattr(fetcher, "fetched_at", None),
+        "fetched_at": fetched_at,
         "external_id": card["id"],
         "canonical_url": card.get("scryfall_uri"),
         "image_url": _image_from_scryfall(card),
         "card_type": card.get("type_line"),
         "color_identity": json.dumps(card.get("color_identity") or []),
         "rules_text": _rules_from_scryfall(card),
-        "attributes": card,
+        "attributes": attributes,
     }
 
 
 def normalized(value):
     return unicodedata.normalize("NFC", str(value or "").strip()).casefold()
+
+
+def read_bulk_matches(path, wanted):
+    """Stream JSONL without loading the full Scryfall dataset into memory."""
+    matches = {}
+    with gzip.open(path, "rt", encoding="utf-8") as file:
+        for line in file:
+            card = json.loads(line)
+            key = scryfall_key(card.get("set"), card.get("collector_number"), card.get("lang"))
+            if key in wanted:
+                if key in matches and (matches[key] is None or matches[key].get("id") != card.get("id")):
+                    matches[key] = None
+                else:
+                    matches[key] = card
+    return matches
+
+
+def load_bulk_scryfall(printings, fetcher, cache_dir, refresh=False):
+    wanted = {scryfall_printing_key(p) for p in printings}
+    kind = "default_cards" if all(key[2] == "en" for key in wanted) else "all_cards"
+    payload = fetcher.get(SCRYFALL_BASE + "/bulk-data", "scryfall/bulk-info.json", refresh=refresh)
+    descriptor = next((item for item in payload.get("data", []) if item.get("type") == kind), None)
+    if not descriptor:
+        raise ProviderUnavailable("Scryfall no publicó el catálogo masivo requerido.")
+
+    url = descriptor.get("jsonl_download_uri", "")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname != "data.scryfall.io":
+        raise ProviderUnavailable("Scryfall no publicó una descarga JSONL válida.")
+    size = descriptor.get("compressed_size")
+    directory = Path(cache_dir) / "scryfall"
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / (kind + ".jsonl.gz")
+    marker = directory / (kind + ".source")
+    try:
+        current = (destination.exists() and marker.exists() and
+                   marker.read_text(encoding="utf-8") == url and
+                   destination.stat().st_size == size)
+        if not current:
+            with NamedTemporaryFile(dir=directory, delete=False) as temporary:
+                temporary_path = Path(temporary.name)
+                try:
+                    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+                    with urlopen(request, timeout=90) as response:
+                        shutil.copyfileobj(response, temporary)
+                except Exception:
+                    temporary.close()
+                    temporary_path.unlink(missing_ok=True)
+                    raise
+            try:
+                if size and temporary_path.stat().st_size != size:
+                    raise ProviderUnavailable("Descarga masiva de Scryfall incompleta.")
+                # Verify gzip and JSONL before replacing any previous cache.
+                matches = read_bulk_matches(temporary_path, wanted)
+                temporary_path.replace(destination)
+                marker.write_text(url, encoding="utf-8")
+            finally:
+                temporary_path.unlink(missing_ok=True)
+        else:
+            matches = read_bulk_matches(destination, wanted)
+    except (OSError, EOFError, ValueError) as error:
+        raise ProviderUnavailable("Catálogo masivo Scryfall: {}".format(error))
+    return matches, descriptor.get("updated_at") or utc_now()
 
 
 def fetch_deckodex_catalog(fetcher, refresh=False):
@@ -196,7 +293,17 @@ def match_deckodex(printing, payload):
         for card_print in card.get("prints") or []:
             if normalized(card_print.get("cardId")) != target:
                 continue
-            if normalized(card_print.get("setCode")) != normalized(printing["set_code"]):
+            product_name = card_print.get("setName") or ""
+            product_codes = {normalized(code) for code in re.findall(r"\[([A-Za-z0-9]+)\]", product_name)}
+            source_code = normalized(printing["set_code"])
+            source_set_name = normalized(dict(printing).get("set_name"))
+            # Deckodex's setCode can be the original card number prefix for reprints.
+            if product_codes:
+                same_product = source_code in product_codes
+            else:
+                same_product = (source_code == normalized(card_print.get("setCode"))
+                                or bool(source_set_name and source_set_name == normalized(product_name)))
+            if not same_product:
                 continue
             matches.append((card, card_print))
     if len(matches) != 1:
@@ -207,6 +314,11 @@ def match_deckodex(printing, payload):
         raise NotFound("Deckodex devolvió otro nombre de carta")
     attributes = dict(card)
     attributes["matched_print"] = card_print
+    if normalized(card_print.get("setCode")) != normalized(printing["set_code"]):
+        attributes["catalog_match"] = {
+            "source_set": printing["set_code"], "provider_set": card_print.get("setCode"),
+            "provider_product": card_print.get("setName"), "method": "verified_reprint_product",
+        }
     return {
         "provider": "deckodex",
         "external_id": card_print["cardId"],
@@ -259,6 +371,7 @@ def _store_issue(db, printing_id, provider, reason):
 
 
 def sync_catalog(db, cache_dir, game=None, refresh=False, fetcher=None):
+    use_bulk = fetcher is None
     fetcher = fetcher or JsonFetcher(cache_dir)
     started = utc_now()
     cursor = db.execute(
@@ -286,13 +399,28 @@ def sync_catalog(db, cache_dir, game=None, refresh=False, fetcher=None):
     deckodex_payload = None
     deckodex_fetched_at = None
     unavailable = {}
+    magic = [printing for printing in printings if printing["game"] == "mtg"]
+    bulk_matches = None
+    bulk_fetched_at = None
+    if use_bulk and len(magic) >= BULK_THRESHOLD:
+        try:
+            bulk_matches, bulk_fetched_at = load_bulk_scryfall(magic, fetcher, cache_dir, refresh)
+        except CatalogError as error:
+            unavailable["scryfall"] = str(error)
     for printing in printings:
         provider = "scryfall" if printing["game"] == "mtg" else "deckodex"
         try:
             if provider in unavailable:
                 raise ProviderUnavailable(unavailable[provider])
             if provider == "scryfall":
-                match = fetch_scryfall(printing, fetcher, refresh=refresh)
+                if bulk_matches is None:
+                    match = fetch_scryfall(printing, fetcher, refresh=refresh)
+                else:
+                    key = scryfall_printing_key(printing)
+                    if bulk_matches.get(key) is None:
+                        raise NotFound("Scryfall no contiene una coincidencia única para {} {}".format(
+                            printing["set_code"], printing["collector_number"]))
+                    match = match_scryfall(printing, bulk_matches[key], bulk_fetched_at)
             else:
                 if deckodex_payload is None:
                     try:

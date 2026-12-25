@@ -1,4 +1,6 @@
 from pathlib import Path
+import gzip
+import json
 import sqlite3
 import sys
 import tempfile
@@ -179,6 +181,55 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.db.execute(
             "SELECT COUNT(*) FROM enriched_inventory WHERE catalog_status='pending'"
         ).fetchone()[0], 2)
+
+    def test_bulk_stream_only_keeps_requested_exact_keys(self):
+        path = Path(self.temp.name) / "bulk.jsonl.gz"
+        cards = [
+            {"id":"correct","set":"tst","collector_number":"7","lang":"en"},
+            {"id":"spanish","set":"tst","collector_number":"7","lang":"es"},
+            {"id":"other","set":"tst","collector_number":"8","lang":"en"},
+            {"id":"duplicate1","set":"tst","collector_number":"9","lang":"en"},
+            {"id":"duplicate2","set":"tst","collector_number":"9","lang":"en"},
+        ]
+        with gzip.open(path,"wt",encoding="utf-8") as handle:
+            for card in cards:
+                handle.write(json.dumps(card)+"\n")
+        matches = catalog.read_bulk_matches(path,{("tst","7","en"),("tst","9","en")})
+        self.assertEqual(matches[("tst","7","en")]["id"],"correct")
+        self.assertIsNone(matches[("tst","9","en")])
+        self.assertEqual(len(matches),2)
+
+    def test_special_foil_requires_specific_promo_flag(self):
+        printing = {"set_code":"TST","collector_number":"7","language":"en",
+                    "card_name":"Test Mage","finish":"Surge Foil"}
+        card = {"object":"card","id":"id","set":"tst","collector_number":"7","lang":"en",
+                "name":"Test Mage","finishes":["foil"]}
+        with self.assertRaises(catalog.NotFound):
+            catalog.match_scryfall(printing,card,None)
+        card["promo_types"]=["surgefoil"]
+        self.assertEqual(catalog.match_scryfall(printing,card,None)["external_id"],"id")
+
+    def test_deckodex_validates_reprint_product_instead_of_original_code(self):
+        printing = {"set_code":"SC01","set_name":"Deck Build Box Freedom Ascension [SC01]",
+                    "collector_number":"GD01-002_p3","card_name":"Test Unit"}
+        card = {"name":"Test Unit","prints":[{"cardId":"GD01-002_p3","setCode":"GD01",
+                                             "setName":"Deck Build Box Freedom Ascension [SC01]"}]}
+        match = catalog.match_deckodex(printing,{"cards":[card]})
+        self.assertEqual(match["external_id"],"GD01-002_p3")
+        self.assertEqual(match["attributes"]["catalog_match"]["source_set"],"SC01")
+        with self.assertRaises(catalog.NotFound):
+            catalog.match_deckodex(dict(printing,set_code="GD01"),{"cards":[card]})
+
+    def test_throne_variant_alias_preserves_sorted_set(self):
+        printing = {"set_code":"VELD","set_name":"Throne of Eldraine Variants",
+                    "collector_number":"386","language":"en","card_name":"Castle Ardenvale",
+                    "finish":"Normal"}
+        card = {"object":"card","id":"id","set":"eld","collector_number":"386",
+                "lang":"en","name":"Castle Ardenvale","finishes":["nonfoil","foil"]}
+        match = catalog.match_scryfall(printing,card,None)
+        self.assertEqual(match["attributes"]["catalog_match"]["source_set"],"VELD")
+        with self.assertRaises(catalog.NotFound):
+            catalog.match_scryfall(dict(printing,set_name="Other set"),card,None)
 
 
 if __name__ == "__main__":

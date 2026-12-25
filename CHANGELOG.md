@@ -8,6 +8,8 @@
 - Creación y edición de carpetas y decks locales por juego, asignación y devolución de copias, y edición de la composición de decks importados.
 - Organización persistente sobre las instantáneas de Sorted, reconciliación de cantidades y avisos de asignaciones faltantes.
 - Paginación de inventario y filtro por carpeta o deck.
+- Sincronización masiva de Scryfall para colecciones grandes, validación de productos reimpresos en Deckodex y acabados especiales.
+- Cobertura y coincidencias pendientes de catálogos visibles desde Actividad.
 
 ## 0.2.0
 
