@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0-dev
+
+- Primera interfaz gráfica local con inventario en tabla y galería, filtros, detalle de carta, decks físicos y composición, e historial.
+- Operaciones desde la interfaz para importar CSV completos, sincronizar catálogos y exportar el inventario enriquecido.
+- Servidor HTTP limitado a localhost y sin dependencias externas.
+
 ## 0.2.0
 
 - Añadida sincronización de Scryfall por código de set y número de coleccionista.

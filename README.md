@@ -1,4 +1,4 @@
-# TCG Manager v0.2.0
+# TCG Manager v0.3.0-dev
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
@@ -8,6 +8,20 @@ Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es
 - No requiere dependencias externas ni credenciales.
 
 ## Uso en Windows
+
+### Interfaz gráfica
+
+Desde la carpeta del proyecto, ejecuta:
+
+```powershell
+py -3 gui.py
+```
+
+La interfaz se abre en el navegador en `http://127.0.0.1:8765`. Permite consultar el inventario en tabla y galería, filtrar por juego, edición y disponibilidad, explorar los decks físicos y sus secciones, revisar el detalle de cada carta y consultar el historial de importaciones y sincronizaciones. Los botones de importación, sincronización y exportación utilizan la misma base SQLite y las reglas de las versiones anteriores.
+
+La edición física de cantidades y asignaciones se realiza en Sorted mediante exportaciones completas. La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servidor se detiene con Ctrl+C en su consola.
+
+### Línea de comandos
 
 ```powershell
 py -3 tcg.py summary
@@ -56,7 +70,7 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 
 - **0.1.0:** inventario SQLite, importación CSV e historial.
 - **0.2.0:** integración de Scryfall y Deckodex para enriquecer el catálogo.
-- **0.3.0:** interfaz gráfica.
+- **0.3.0-dev:** interfaz gráfica local en desarrollo.
 - **0.4.0:** ventas e intercambios.
 - **0.5.0:** Deck Builder inteligente.
 

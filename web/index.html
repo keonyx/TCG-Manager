@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TCG Manager</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark"><i></i><i></i><i></i></span><div>TCG<span>Manager</span><small>COLECCIÓN PERSONAL</small></div></div>
+    <div class="nav-label">BIBLIOTECA</div>
+    <nav id="nav">
+      <button class="nav-item active" data-page="collection"><span class="nav-icon">▦</span>Colección</button>
+      <button class="nav-item" data-page="decks"><span class="nav-icon">▤</span>Mis decks<span class="nav-count" id="deck-count">—</span></button>
+      <button class="nav-item" data-page="activity"><span class="nav-icon">↻</span>Actividad</button>
+    </nav>
+    <div class="nav-label games-label">JUEGOS</div>
+    <div id="games-nav">
+      <button class="nav-item game-link" data-game="mtg"><span class="game-dot magic"></span>Magic: The Gathering</button>
+      <button class="nav-item game-link" data-game="gun"><span class="game-dot gundam"></span>Gundam Card Game</button>
+    </div>
+    <div class="sidebar-footer"><span class="status-light"></span><div>Base local conectada<small>v0.3.0-dev · SQLite</small></div></div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div class="breadcrumb">TCG Manager <span>/</span> <strong id="breadcrumb">Colección</strong></div>
+      <div class="top-actions"><a class="button subtle" href="/api/export" download>↓ Exportar</a><button class="button secondary" id="sync-button">↻ Sincronizar</button><button class="button primary" id="import-button">＋ Importar CSV</button></div>
+    </header>
+    <div class="content">
+      <div id="notice" class="notice" hidden role="status"></div>
+      <section id="collection-page">
+        <div class="page-heading"><div><div class="eyebrow">MI BIBLIOTECA</div><h1>Mi colección<span class="accent">.</span></h1><p>Gestiona tu inventario y descubre las cartas que tienes disponibles.</p></div><div id="last-update" class="update-info"></div></div>
+        <div class="metrics" id="metrics"></div>
+        <section class="inventory-panel">
+          <div class="panel-heading"><div><h2>Inventario</h2><p id="inventory-description">Todas tus cartas organizadas en un solo lugar.</p></div><div class="view-switch" aria-label="Vista de inventario"><button id="table-view" class="selected" title="Vista de tabla">☷</button><button id="grid-view" title="Vista de cartas">▦</button></div></div>
+          <div class="game-tabs" id="game-tabs"><button class="active" data-game="all">Todos los juegos</button><button data-game="mtg"><span class="game-dot magic"></span>Magic</button><button data-game="gun"><span class="game-dot gundam"></span>Gundam</button></div>
+          <div class="filters"><label class="search-field"><span>⌕</span><input id="search" type="search" placeholder="Buscar carta, código o edición..." aria-label="Buscar cartas"></label><select id="status-filter" aria-label="Estado"><option value="all">Todas las ubicaciones</option><option value="available">Disponibles</option><option value="deck">En deck</option><option value="collection">Colección</option></select><select id="set-filter" aria-label="Edición"><option value="all">Todas las ediciones</option></select><select id="sort-filter" aria-label="Orden"><option value="name">Nombre A–Z</option><option value="quantity">Mayor cantidad</option><option value="value">Mayor precio unit.</option><option value="set">Edición</option></select></div>
+          <div class="results-bar"><span id="result-count">Cargando inventario...</span><span id="result-quantity"></span></div>
+          <div id="inventory-results"></div>
+        </section>
+      </section>
+      <section id="decks-page" hidden>
+        <div class="page-heading"><div><div class="eyebrow">MAZOS FÍSICOS</div><h1>Mis decks<span class="accent">.</span></h1><p>Explora los mazos de Magic y Gundam registrados en Sorted.</p></div></div>
+        <div class="deck-grid" id="deck-grid"></div>
+        <section class="inventory-panel" id="deck-detail" hidden><div class="panel-heading"><div><h2 id="deck-title"></h2><p id="deck-description"></p></div><span class="badge" id="deck-tag"></span></div><div class="deck-stats" id="deck-stats"></div><div id="deck-composition"></div><div id="deck-rows"></div></section>
+      </section>
+      <section id="activity-page" hidden>
+        <div class="page-heading"><div><div class="eyebrow">CONTROL DE DATOS</div><h1>Actividad<span class="accent">.</span></h1><p>Historial de importaciones, revisiones y sincronización de catálogos.</p></div></div>
+        <div class="activity-grid" id="activity-results"></div>
+      </section>
+    </div>
+    <footer class="main-footer">TCG Manager <span>·</span> Datos de cartas: <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a><span>·</span><a href="https://deckodex.com" target="_blank" rel="noreferrer">Deckodex</a></footer>
+  </main>
+  <dialog id="card-dialog" class="card-dialog"><div id="card-detail"></div><button class="close-dialog" id="close-card" aria-label="Cerrar detalle">×</button></dialog>
+  <dialog id="import-dialog" class="import-dialog">
+    <div class="dialog-head"><h2>Importar colección</h2><button class="dialog-close" id="close-import" aria-label="Cerrar">×</button></div>
+    <p>Selecciona una exportación completa de Sorted con todas tus carpetas y decks.</p>
+    <form id="import-form"><label class="field-label" for="csv-file">Archivo CSV</label><input required type="file" id="csv-file" accept=".csv,text/csv"><label class="field-label" for="currency">Moneda de los precios</label><select id="currency"><option value="">No confirmada</option><option>USD</option><option>CLP</option><option>EUR</option></select><label class="check"><input type="checkbox" required id="full-confirm"> Confirmo que es una exportación de toda la colección.</label><div class="dialog-actions"><button class="button primary" type="submit" id="submit-import">Importar instantánea</button></div><div id="import-error" class="error" role="alert"></div></form>
+  </dialog>
+  <script src="/app.js" defer></script>
+</body>
+</html>

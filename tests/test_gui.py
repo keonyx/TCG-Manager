@@ -1,0 +1,107 @@
+import csv
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import gui
+import tcg
+
+
+class GuiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.server = gui.make_server(Path(self.temp.name) / "test.sqlite3", 0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.url = "http://127.0.0.1:{}".format(self.server.server_address[1])
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.thread.join()
+        self.server.server_close()
+        self.temp.cleanup()
+
+    def get_state(self):
+        with urlopen(self.url + "/api/state", timeout=5) as response:
+            return json.load(response)
+
+    def import_request(self, token, full=True, quantity=2, origin=None):
+        row = dict.fromkeys(tcg.FIELDS, "")
+        row.update({"List Type": "Deck", "List Name": "Test Commander",
+                    "Collection": "mtg", "Format": "Commander", "Board": "Commander",
+                    "Quantity": str(quantity), "Card Name": "Test Card", "Set Code": "TST",
+                    "Set Name": "Test", "Card Number": "7", "Printing": "Normal",
+                    "Condition": "Near Mint", "Language": "en", "Rarity": "rare",
+                    tcg.MARKET: "1.20"})
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=sorted(tcg.FIELDS))
+        writer.writeheader()
+        writer.writerow(row)
+        headers = {"X-TCG-Token": token, "X-Filename": "test.csv",
+                   "X-Full-Snapshot": "yes" if full else "no",
+                   "Origin": origin or self.url, "Content-Type": "application/octet-stream"}
+        return Request(self.url + "/api/import", data=buffer.getvalue().encode(),
+                       headers=headers, method="POST")
+
+    def test_static_and_empty_inventory(self):
+        with urlopen(self.url, timeout=5) as response:
+            self.assertIn("TCG Manager", response.read().decode())
+        self.assertEqual(self.get_state()["rows"], [])
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.url + "/README.md", timeout=5)
+        self.assertEqual(error.exception.code, 404)
+
+    def test_import_and_export(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token), timeout=5) as response:
+            self.assertEqual(json.load(response)["quantity"], 2)
+        state = self.get_state()
+        self.assertEqual(len(state["rows"]), 1)
+        self.assertEqual(state["rows"][0]["location"], "Test Commander")
+        self.assertEqual(state["rows"][0]["catalog_status"], "unsynced")
+        with urlopen(self.url + "/api/export", timeout=5) as response:
+            self.assertIn("Test Card", response.read().decode("utf-8-sig"))
+
+    def test_rejects_unconfirmed_and_cross_origin_import(self):
+        token = self.get_state()["token"]
+        cases = [(self.import_request("invalid"), 403),
+                 (self.import_request(token, full=False), 400),
+                 (self.import_request(token, origin="https://example.org"), 403),
+                 (self.import_request(token, quantity=0), 400)]
+        for request, code in cases:
+            with self.assertRaises(HTTPError) as error:
+                urlopen(request, timeout=5)
+            self.assertEqual(error.exception.code, code)
+        self.assertEqual(self.get_state()["imports"], [])
+
+    def test_catalog_job_reports_result(self):
+        token = self.get_state()["token"]
+        result = {"total": 1, "matched": 1, "unmatched": 0, "errors": 0}
+        with patch("gui.catalog.sync_catalog", return_value=result) as sync:
+            request = Request(self.url + "/api/sync", headers={"X-TCG-Token": token},
+                              data=b"", method="POST")
+            with urlopen(request, timeout=5) as response:
+                self.assertEqual(response.status, 202)
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                job = self.get_state()["job"]
+                if job["status"] == "complete":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(job["result"], result)
+            sync.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
