@@ -245,6 +245,7 @@ function renderActivity() {
 }
 
 function render() {
+  $("app-version").textContent = `v${state.version} · SQLite`;
   updateMetrics();
   updateSetFilter();
   renderCollection();

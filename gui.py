@@ -61,7 +61,7 @@ class Application:
                                       "import_id=(SELECT MAX(id) FROM imports)")
             reviews = query_rows(db, "SELECT * FROM review_notes WHERE status='open' ORDER BY id")
             runs = query_rows(db, "SELECT * FROM catalog_sync_runs ORDER BY id DESC LIMIT 10")
-        return {"version": "0.3.0-dev", "token": self.token, "rows": rows,
+        return {"version": tcg.VERSION, "token": self.token, "rows": rows,
                 "imports": imports, "warnings": warnings, "reviews": reviews,
                 "runs": runs, "job": job, "lists": lists, "conflicts": conflicts,
                 "validations": validations}
@@ -231,7 +231,7 @@ def main():
     args = parser.parse_args()
     with make_server(args.db, args.port) as server:
         url = "http://127.0.0.1:{}".format(server.server_address[1])
-        print("TCG Manager 0.3.0-dev — " + url, flush=True)
+        print("TCG Manager {} — {}".format(tcg.VERSION, url), flush=True)
         if not args.no_browser:
             webbrowser.open(url)
         try:

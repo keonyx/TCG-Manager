@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0-dev
+## 0.3.0 — 2026-12-25
 
 - Primera interfaz gráfica local con inventario en tabla y galería, filtros, detalle de carta, decks físicos y composición, e historial.
 - Operaciones desde la interfaz para importar CSV completos, sincronizar catálogos y exportar el inventario enriquecido.
@@ -13,6 +13,7 @@
 - Agrupación por juego y nombre de carta en inventario, galería, decks y carpetas. Detalle de cada impresión, ubicación y cantidad, con movimiento de copias individuales.
 - Validación de construcción de Commander, Standard, Modern, Pioneer y Pauper de Magic y Standard/BO3 de Gundam, con informe de errores y fichas pendientes por deck.
 - Equivalencias verificadas para seis impresiones de Mystery Booster y una de Angels; incidencias de idioma y producto pendientes de revisión física.
+- Validación de lanzamiento con 6.033 cartas físicas, 2.338 impresiones, 10 decks y 6 carpetas. Catálogo con 2.335 impresiones verificadas y 3 pendientes de revisión física.
 
 ## 0.2.0
 

@@ -1,4 +1,4 @@
-# TCG Manager v0.3.0-dev
+# TCG Manager v0.3.0
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
@@ -49,7 +49,7 @@ py -3 tcg.py review
 py -3 tcg.py catalog-status
 ```
 
-El paquete local de distribución incluye la base con la colección inicial de 133 cartas. El repositorio Git contiene el código y las pruebas. Para crear o actualizar tu base, exporta toda la colección desde Sorted y ejecuta:
+El paquete local de distribución 0.3.0 incluye una instantánea de la colección actual de 6.033 cartas, con 10 decks y 6 carpetas. El repositorio Git contiene el código y las pruebas. Para crear o actualizar tu base, exporta toda la colección desde Sorted y ejecuta:
 
 ```powershell
 py -3 tcg.py import "C:\ruta\Sorted_collection.csv" --full
@@ -89,7 +89,7 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 
 - **0.1.0:** inventario SQLite, importación CSV e historial.
 - **0.2.0:** integración de Scryfall y Deckodex para enriquecer el catálogo.
-- **0.3.0-dev:** interfaz gráfica local en desarrollo.
+- **0.3.0:** interfaz gráfica local, organización por carpetas, agrupación de cartas, edición y validación de decks.
 - **0.4.0:** ventas e intercambios.
 - **0.5.0:** Deck Builder inteligente.
 

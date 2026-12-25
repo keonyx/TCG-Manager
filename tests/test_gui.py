@@ -57,7 +57,10 @@ class GuiTests(unittest.TestCase):
     def test_static_and_empty_inventory(self):
         with urlopen(self.url, timeout=5) as response:
             self.assertIn("TCG Manager", response.read().decode())
-        self.assertEqual(self.get_state()["rows"], [])
+        state = self.get_state()
+        self.assertEqual(state["rows"], [])
+        self.assertEqual(state["version"], tcg.VERSION)
+        self.assertEqual(state["validations"], {})
         with self.assertRaises(HTTPError) as error:
             urlopen(self.url + "/README.md", timeout=5)
         self.assertEqual(error.exception.code, 404)
