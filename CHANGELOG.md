@@ -1,0 +1,23 @@
+# Changelog
+
+## 0.2.0
+
+- Añadida sincronización de Scryfall por código de set y número de coleccionista.
+- Añadida sincronización del catálogo Gundam de Deckodex por set y `cardId`, incluidas variantes como `_p1`.
+- Añadida caché JSON local, cabeceras HTTP explícitas y limitación prudente de solicitudes.
+- Añadidas tablas de metadatos, identificadores externos, ejecuciones y pendientes de sincronización.
+- Añadidos comandos `catalog-sync` y `catalog-status` y exportación `--enriched`.
+- Validación de identidad, acabados Magic y coincidencias ambiguas. Caché por idioma, caducidad y detención ante fallos del proveedor.
+- Corregida la duplicación de impresiones por cambio de mayúsculas en el número de coleccionista.
+- Suite autónoma de 15 pruebas con datos sintéticos.
+- Migración verificada desde v0.1.0 y sincronización real de 85/85 impresiones, sin errores ni pendientes.
+
+Los catálogos externos enriquecen la base y Sorted sigue siendo la fuente del inventario físico.
+
+## 0.1.0
+
+- Importador transaccional de exportaciones completas de Sorted.
+- Inventario SQLite con historial, ubicaciones, decks, variantes y precios desconocidos explícitos.
+- Protección frente a reimportaciones, archivos inválidos y desaparición accidental de listas.
+- Base inicial: 120 filas, 85 registros consolidados y 133 cartas.
+- Ocho pruebas de regresión.

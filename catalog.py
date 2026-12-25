@@ -1,0 +1,331 @@
+"""Clientes sin dependencias para Scryfall y Deckodex."""
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+import time
+import unicodedata
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+
+USER_AGENT = "TCG-Manager/0.2.0"
+SCRYFALL_BASE = "https://api.scryfall.com"
+DECKODEX_BASE = "https://deckodex.com/api/v1"
+
+
+class CatalogError(RuntimeError):
+    pass
+
+
+class NotFound(CatalogError):
+    pass
+
+
+class ProviderUnavailable(CatalogError):
+    """Stop contacting a provider for the remainder of the run."""
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class JsonFetcher:
+    """GET JSON con cabeceras explícitas, caché local y ritmo prudente."""
+
+    def __init__(self, cache_dir, min_interval=0.12, timeout=30):
+        self.cache_dir = Path(cache_dir)
+        self.min_interval = min_interval
+        self.timeout = timeout
+        self._last_request = 0.0
+        self._responses = {}
+        self.fetched_at = None
+        self._response_times = {}
+
+    def get(self, url, cache_key=None, refresh=False):
+        if url in self._responses:
+            self.fetched_at = self._response_times[url]
+            return self._responses[url]
+        cache_path = self.cache_dir / cache_key if cache_key else None
+        if cache_path and cache_path.exists() and not refresh:
+            max_age = 3600 if url.startswith(DECKODEX_BASE) else 86400
+            try:
+                if time.time() - cache_path.stat().st_mtime < max_age:
+                    payload = json.loads(cache_path.read_text(encoding="utf-8"))
+                    if isinstance(payload, dict):
+                        self._responses[url] = payload
+                        self.fetched_at = datetime.fromtimestamp(
+                            cache_path.stat().st_mtime, timezone.utc
+                        ).isoformat(timespec="seconds")
+                        self._response_times[url] = self.fetched_at
+                        return payload
+            except (OSError, ValueError):
+                pass
+
+        elapsed = time.monotonic() - self._last_request
+        if elapsed < self.min_interval:
+            time.sleep(self.min_interval - elapsed)
+        request = Request(
+            url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json;q=0.9,*/*;q=0.8",
+            },
+        )
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                payload = json.load(response)
+        except HTTPError as error:
+            if error.code == 404:
+                raise NotFound("No encontrado: {}".format(url))
+            if error.code in (403, 429) or error.code >= 500:
+                raise ProviderUnavailable("HTTP {} al consultar {}".format(error.code, url))
+            raise CatalogError("HTTP {} al consultar {}".format(error.code, url))
+        except (URLError, TimeoutError) as error:
+            raise ProviderUnavailable("Error consultando {}: {}".format(url, error))
+        except ValueError as error:
+            raise CatalogError("Error consultando {}: {}".format(url, error))
+        finally:
+            self._last_request = time.monotonic()
+
+        if not isinstance(payload, dict):
+            raise CatalogError("Respuesta JSON inesperada: {}".format(url))
+        self.fetched_at = utc_now()
+        if cache_path:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache_path.parent,
+                                    delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump(payload, handle, ensure_ascii=False)
+            try:
+                temporary.replace(cache_path)
+            finally:
+                temporary.unlink(missing_ok=True)
+        self._responses[url] = payload
+        self._response_times[url] = self.fetched_at
+        return payload
+
+
+def _image_from_scryfall(card):
+    images = card.get("image_uris") or {}
+    if images.get("normal"):
+        return images["normal"]
+    for face in card.get("card_faces") or []:
+        face_images = face.get("image_uris") or {}
+        if face_images.get("normal"):
+            return face_images["normal"]
+    return None
+
+
+def _rules_from_scryfall(card):
+    if card.get("oracle_text"):
+        return card["oracle_text"]
+    return "\n//\n".join(
+        face.get("oracle_text", "") for face in card.get("card_faces") or []
+        if face.get("oracle_text")
+    ) or None
+
+
+def fetch_scryfall(printing, fetcher, refresh=False):
+    set_code = printing["set_code"].lower()
+    number = printing["collector_number"]
+    url = "{}/cards/{}/{}".format(
+        SCRYFALL_BASE, quote(set_code, safe=""), quote(number, safe="")
+    )
+    language = printing["language"].lower()
+    language = "en" if language == "english" else language
+    url += "/{}".format(quote(language, safe=""))
+    card = fetcher.get(
+        url,
+        "scryfall/{}.json".format(hashlib.sha256(url.encode("utf-8")).hexdigest()),
+        refresh=refresh,
+    )
+    if not isinstance(card, dict):
+        raise CatalogError("Respuesta Scryfall inválida")
+    if card.get("object") == "error":
+        raise NotFound(card.get("details") or url)
+    if card.get("object") != "card" or not card.get("id"):
+        raise CatalogError("Respuesta Scryfall sin identificador de carta")
+    if (normalized(card.get("set")) != normalized(set_code)
+            or normalized(card.get("collector_number")) != normalized(number)
+            or normalized(card.get("lang")) != language):
+        raise NotFound("Scryfall devolvió otra edición, número o idioma")
+    names = {normalized(card.get("name")), normalized(card.get("printed_name"))}
+    for face in card.get("card_faces") or []:
+        names.update({normalized(face.get("name")), normalized(face.get("printed_name"))})
+    if normalized(printing["card_name"]) not in names:
+        raise NotFound("Scryfall devolvió otro nombre de carta")
+    finish = {"normal": "nonfoil", "nonfoil": "nonfoil", "foil": "foil",
+              "etched": "etched", "etched foil": "etched"}.get(normalized(printing["finish"]))
+    if finish is None or finish not in (card.get("finishes") or []):
+        raise NotFound("Acabado no confirmado por Scryfall: {}".format(printing["finish"]))
+    return {
+        "provider": "scryfall",
+        "fetched_at": getattr(fetcher, "fetched_at", None),
+        "external_id": card["id"],
+        "canonical_url": card.get("scryfall_uri"),
+        "image_url": _image_from_scryfall(card),
+        "card_type": card.get("type_line"),
+        "color_identity": json.dumps(card.get("color_identity") or []),
+        "rules_text": _rules_from_scryfall(card),
+        "attributes": card,
+    }
+
+
+def normalized(value):
+    return unicodedata.normalize("NFC", str(value or "").strip()).casefold()
+
+
+def fetch_deckodex_catalog(fetcher, refresh=False):
+    return fetcher.get(
+        "{}/gundam/cards".format(DECKODEX_BASE),
+        "deckodex/gundam.json",
+        refresh=refresh,
+    )
+
+
+def match_deckodex(printing, payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get("cards"), list):
+        raise CatalogError("Respuesta Deckodex sin lista de cartas")
+    target = normalized(printing["collector_number"])
+    matches = []
+    for card in payload["cards"]:
+        for card_print in card.get("prints") or []:
+            if normalized(card_print.get("cardId")) != target:
+                continue
+            if normalized(card_print.get("setCode")) != normalized(printing["set_code"]):
+                continue
+            matches.append((card, card_print))
+    if len(matches) != 1:
+        raise NotFound("Deckodex: {} coincidencias para {} en {}".format(
+            len(matches), printing["collector_number"], printing["set_code"]))
+    card, card_print = matches[0]
+    if normalized(card.get("name")) != normalized(printing["card_name"]):
+        raise NotFound("Deckodex devolvió otro nombre de carta")
+    attributes = dict(card)
+    attributes["matched_print"] = card_print
+    return {
+        "provider": "deckodex",
+        "external_id": card_print["cardId"],
+        "canonical_url": card.get("url"),
+        "image_url": card_print.get("imageUrl"),
+        "card_type": card.get("type"),
+        "color_identity": card.get("color"),
+        "rules_text": card.get("effect"),
+        "attributes": attributes,
+    }
+
+
+def _store_match(db, printing_id, match):
+    now = match.get("fetched_at") or utc_now()
+    db.execute(
+        "INSERT INTO external_ids(printing_id, provider, external_id) VALUES (?, ?, ?) "
+        "ON CONFLICT(printing_id, provider) DO UPDATE SET external_id=excluded.external_id",
+        (printing_id, match["provider"], match["external_id"]),
+    )
+    db.execute(
+        "INSERT INTO catalog_metadata "
+        "(printing_id, provider, external_id, fetched_at, canonical_url, image_url, "
+        "card_type, color_identity, rules_text, attributes_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(printing_id, provider) DO UPDATE SET "
+        "external_id=excluded.external_id, fetched_at=excluded.fetched_at, "
+        "canonical_url=excluded.canonical_url, image_url=excluded.image_url, "
+        "card_type=excluded.card_type, color_identity=excluded.color_identity, "
+        "rules_text=excluded.rules_text, attributes_json=excluded.attributes_json",
+        (
+            printing_id, match["provider"], match["external_id"], now,
+            match["canonical_url"], match["image_url"], match["card_type"],
+            match["color_identity"], match["rules_text"],
+            json.dumps(match["attributes"], ensure_ascii=False),
+        ),
+    )
+    db.execute(
+        "DELETE FROM catalog_sync_issues WHERE printing_id = ? AND provider = ?",
+        (printing_id, match["provider"]),
+    )
+
+
+def _store_issue(db, printing_id, provider, reason):
+    db.execute(
+        "INSERT INTO catalog_sync_issues(printing_id, provider, reason, observed_at) "
+        "VALUES (?, ?, ?, ?) ON CONFLICT(printing_id, provider) DO UPDATE SET "
+        "reason=excluded.reason, observed_at=excluded.observed_at",
+        (printing_id, provider, reason, utc_now()),
+    )
+
+
+def sync_catalog(db, cache_dir, game=None, refresh=False, fetcher=None):
+    fetcher = fetcher or JsonFetcher(cache_dir)
+    started = utc_now()
+    cursor = db.execute(
+        "INSERT INTO catalog_sync_runs(started_at, requested_game) VALUES (?, ?)",
+        (started, game),
+    )
+    run_id = cursor.lastrowid
+    clauses = [
+        "p.id IN (SELECT DISTINCT printing_id FROM inventory)",
+    ]
+    values = []
+    if game:
+        clauses.append("p.game = ?")
+        values.append(game)
+    printings = list(db.execute(
+        "SELECT p.*, c.name AS card_name FROM printings p "
+        "JOIN cards c ON c.id = p.card_id WHERE " + " AND ".join(clauses) +
+        " ORDER BY p.game, p.set_code, p.collector_number",
+        values,
+    ))
+
+    matched = 0
+    unmatched = 0
+    errors = 0
+    deckodex_payload = None
+    deckodex_fetched_at = None
+    unavailable = {}
+    for printing in printings:
+        provider = "scryfall" if printing["game"] == "mtg" else "deckodex"
+        try:
+            if provider in unavailable:
+                raise ProviderUnavailable(unavailable[provider])
+            if provider == "scryfall":
+                match = fetch_scryfall(printing, fetcher, refresh=refresh)
+            else:
+                if deckodex_payload is None:
+                    try:
+                        deckodex_payload = fetch_deckodex_catalog(fetcher, refresh=refresh)
+                        deckodex_fetched_at = getattr(fetcher, "fetched_at", None)
+                    except CatalogError as error:
+                        raise ProviderUnavailable(str(error))
+                match = match_deckodex(printing, deckodex_payload)
+                match["fetched_at"] = deckodex_fetched_at
+            _store_match(db, printing["id"], match)
+            matched += 1
+        except NotFound as error:
+            _store_issue(db, printing["id"], provider, str(error))
+            unmatched += 1
+        except ProviderUnavailable as error:
+            unavailable[provider] = str(error)
+            _store_issue(db, printing["id"], provider, str(error))
+            errors += 1
+        except CatalogError as error:
+            _store_issue(db, printing["id"], provider, str(error))
+            errors += 1
+
+    db.execute(
+        "UPDATE catalog_sync_runs SET completed_at = ?, matched = ?, unmatched = ?, "
+        "errors = ? WHERE id = ?",
+        (utc_now(), matched, unmatched, errors, run_id),
+    )
+    db.commit()
+    return {
+        "run_id": run_id,
+        "requested_game": game,
+        "total": len(printings),
+        "matched": matched,
+        "unmatched": unmatched,
+        "errors": errors,
+    }

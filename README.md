@@ -1,4 +1,4 @@
-# TCG Manager v0.1.0
+# TCG Manager v0.2.0
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
@@ -15,9 +15,10 @@ py -3 tcg.py list --game gun --status available
 py -3 tcg.py list --game mtg --status deck
 py -3 tcg.py history
 py -3 tcg.py review
+py -3 tcg.py catalog-status
 ```
 
-La base incluida ya contiene la colección inicial de 133 cartas. Para actualizarla, exporta toda la colección desde Sorted y ejecuta:
+El paquete local de distribución incluye la base con la colección inicial de 133 cartas. El repositorio Git contiene el código y las pruebas. Para crear o actualizar tu base, exporta toda la colección desde Sorted y ejecuta:
 
 ```powershell
 py -3 tcg.py import "C:\ruta\Sorted_collection.csv" --full
@@ -31,7 +32,25 @@ Cada importación reemplaza el estado vigente y conserva el historial. Un CSV in
 py -3 -m unittest discover -s tests -v
 ```
 
-Las pruebas usan bases temporales y no modifican `data/tcg.sqlite3`.
+Las pruebas usan datos sintéticos y bases temporales, por lo que pueden ejecutarse desde una copia limpia del repositorio sin acceder a la colección.
+
+## Catálogos externos (0.2.0)
+
+La versión 0.2.0 integra Scryfall para Magic y Deckodex para Gundam, con caché local y trazabilidad de coincidencias y pendientes.
+
+```powershell
+py -3 tcg.py catalog-sync
+py -3 tcg.py catalog-status
+py -3 tcg.py export "data/inventario_enriquecido.csv" --enriched
+```
+
+Scryfall verifica set, número de coleccionista, idioma, nombre y acabado. Deckodex descarga el catálogo completo de Gundam una vez y valida el set, el nombre y el identificador `cardId`, incluidas variantes `_p1`. Las variantes físicas y los precios siguen sujetos a los datos de Sorted.
+
+La caché evita llamadas repetidas durante 24 horas para Scryfall y una hora para Deckodex. `--refresh` fuerza una consulta nueva. Si hay errores o coincidencias pendientes, `catalog-sync` devuelve código de salida 1 y registra las causas en `catalog_sync_issues`.
+
+La vista `enriched_inventory` y la exportación enriquecida incluyen metadatos, enlaces a sus fuentes, fecha de consulta y estado de sincronización (`matched`, `pending` o `unsynced`). Un resultado anterior permanece disponible si falla su actualización, marcado como pendiente. Los datos de catálogo provienen de [Scryfall](https://scryfall.com/docs/api) y [Deckodex](https://deckodex.com/developers), este último un catálogo comunitario no oficial.
+
+La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserva una copia de seguridad de tu SQLite antes de actualizar. Las carpetas `data/` y `dist/` se excluyen de Git.
 
 ## Hoja de ruta
 

@@ -1,9 +1,11 @@
 PRAGMA foreign_keys = ON;
+BEGIN IMMEDIATE;
 
 CREATE TABLE IF NOT EXISTS schema_version (
   version INTEGER PRIMARY KEY CHECK(version >= 1)
 );
 INSERT OR IGNORE INTO schema_version VALUES (1);
+INSERT OR IGNORE INTO schema_version VALUES (2);
 
 CREATE TABLE IF NOT EXISTS games (
   code TEXT PRIMARY KEY,
@@ -40,6 +42,38 @@ CREATE TABLE IF NOT EXISTS external_ids (
   provider TEXT NOT NULL,
   external_id TEXT NOT NULL,
   PRIMARY KEY(printing_id, provider)
+);
+
+CREATE TABLE IF NOT EXISTS catalog_metadata (
+  printing_id INTEGER NOT NULL REFERENCES printings(id),
+  provider TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  canonical_url TEXT,
+  image_url TEXT,
+  card_type TEXT,
+  color_identity TEXT,
+  rules_text TEXT,
+  attributes_json TEXT NOT NULL,
+  PRIMARY KEY(printing_id, provider)
+);
+
+CREATE TABLE IF NOT EXISTS catalog_sync_issues (
+  printing_id INTEGER NOT NULL REFERENCES printings(id),
+  provider TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  PRIMARY KEY(printing_id, provider)
+);
+
+CREATE TABLE IF NOT EXISTS catalog_sync_runs (
+  id INTEGER PRIMARY KEY,
+  started_at TEXT NOT NULL,
+  completed_at TEXT,
+  requested_game TEXT,
+  matched INTEGER NOT NULL DEFAULT 0,
+  unmatched INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS locations (
@@ -147,4 +181,23 @@ CREATE VIEW IF NOT EXISTS price_history AS
   JOIN printings p ON p.id = h.printing_id
   JOIN cards c ON c.id = p.card_id
   JOIN locations l ON l.id = h.location_id;
+
+DROP VIEW IF EXISTS enriched_inventory;
+CREATE VIEW enriched_inventory AS
+  SELECT i.*,
+         m.provider AS catalog_provider,
+         m.external_id AS catalog_external_id,
+         m.canonical_url, m.image_url, m.card_type,
+         m.color_identity, m.rules_text, m.fetched_at AS catalog_fetched_at,
+         CASE WHEN s.printing_id IS NOT NULL THEN 'pending'
+              WHEN m.printing_id IS NOT NULL THEN 'matched'
+              ELSE 'unsynced' END AS catalog_status,
+         s.reason AS catalog_issue
+  FROM inventory i
+  LEFT JOIN catalog_metadata m ON m.printing_id = i.printing_id
+    AND m.provider = CASE i.game WHEN 'mtg' THEN 'scryfall' ELSE 'deckodex' END
+  LEFT JOIN catalog_sync_issues s ON s.printing_id = i.printing_id
+    AND s.provider = CASE i.game WHEN 'mtg' THEN 'scryfall' ELSE 'deckodex' END;
+
+COMMIT;
 

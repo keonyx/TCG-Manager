@@ -16,7 +16,7 @@ import unicodedata
 
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 GAMES = {"mtg", "gun"}
 MARKET = "Current Price (tcgplayer_marketsellprice)"
 FIELDS = {
@@ -303,25 +303,23 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
                 "SELECT id FROM cards WHERE game = ? AND name_key = ?",
                 (game, card_key),
             ).fetchone()[0]
-            db.execute(
-                "INSERT OR IGNORE INTO printings "
-                "(card_id, game, set_code, set_name, collector_number, finish, "
-                "finish_key, language, rarity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (card_id, game, set_code, set_name, display_number, finish,
-                 finish_key, language_key, rarity),
-            )
             printing = db.execute(
                 "SELECT id, card_id FROM printings WHERE game = ? AND set_code = ? "
-                "AND collector_number = ? AND finish_key = ? AND language = ?",
-                (game, set_code, display_number, finish_key, language_key),
+                "AND lower(collector_number) = ? AND finish_key = ? AND language = ?",
+                (game, set_code, number_key, finish_key, language_key),
             ).fetchone()
             if printing is None:
-                # Compatibilidad con números cuya representación visible difiere solo
-                # en mayúsculas/minúsculas de la clave normalizada.
+                db.execute(
+                    "INSERT INTO printings "
+                    "(card_id, game, set_code, set_name, collector_number, finish, "
+                    "finish_key, language, rarity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (card_id, game, set_code, set_name, display_number, finish,
+                     finish_key, language_key, rarity),
+                )
                 printing = db.execute(
                     "SELECT id, card_id FROM printings WHERE game = ? AND set_code = ? "
-                    "AND lower(collector_number) = ? AND finish_key = ? AND language = ?",
-                    (game, set_code, number_key, finish_key, language_key),
+                    "AND collector_number = ? AND finish_key = ? AND language = ?",
+                    (game, set_code, display_number, finish_key, language_key),
                 ).fetchone()
             if printing["card_id"] != card_id:
                 raise SnapshotImportError(
@@ -436,7 +434,7 @@ def list_inventory(db, game=None, status=None):
         )
 
 
-def export_inventory(db, path, game=None, status=None):
+def export_inventory(db, path, game=None, status=None, enriched=False):
     clauses = []
     values = []
     if game:
@@ -445,7 +443,7 @@ def export_inventory(db, path, game=None, status=None):
     if status:
         clauses.append("status = ?")
         values.append(status)
-    sql = "SELECT * FROM inventory"
+    sql = "SELECT * FROM " + ("enriched_inventory" if enriched else "inventory")
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
     sql += " ORDER BY game, location, card_name"
@@ -484,9 +482,17 @@ def build_parser():
     export_parser.add_argument("path")
     export_parser.add_argument("--game", choices=sorted(GAMES))
     export_parser.add_argument("--status", choices=("deck", "available", "collection"))
+    export_parser.add_argument("--enriched", action="store_true",
+                               help="incluir metadatos y fuentes del catálogo")
 
     subparsers.add_parser("history", help="mostrar historial de importaciones")
     subparsers.add_parser("review", help="mostrar notas manuales abiertas")
+    catalog_parser = subparsers.add_parser(
+        "catalog-sync", help="enriquecer impresiones con Scryfall y Deckodex"
+    )
+    catalog_parser.add_argument("--game", choices=sorted(GAMES))
+    catalog_parser.add_argument("--refresh", action="store_true")
+    subparsers.add_parser("catalog-status", help="mostrar cobertura del catálogo externo")
     return parser
 
 
@@ -508,7 +514,7 @@ def main(argv=None):
             elif args.command == "list":
                 list_inventory(db, args.game, args.status)
             elif args.command == "export":
-                export_inventory(db, args.path, args.game, args.status)
+                export_inventory(db, args.path, args.game, args.status, args.enriched)
             elif args.command == "history":
                 for row in db.execute("SELECT * FROM imports ORDER BY id DESC"):
                     print(
@@ -523,6 +529,41 @@ def main(argv=None):
                     print("{} | {} | {}: {}".format(
                         row["id"], row["game"], row["card_name"], row["note"]
                     ))
+            elif args.command == "catalog-sync":
+                from catalog import sync_catalog
+                result = sync_catalog(
+                    db, db_path.parent / "cache", game=args.game,
+                    refresh=args.refresh,
+                )
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                if result["errors"] or result["unmatched"]:
+                    return 1
+            elif args.command == "catalog-status":
+                rows = db.execute(
+                    "SELECT p.game, COUNT(DISTINCT p.id) AS total, "
+                    "COUNT(DISTINCT CASE WHEN s.printing_id IS NULL "
+                    "THEN m.printing_id END) AS enriched "
+                    "FROM printings p "
+                    "JOIN inventory i ON i.printing_id = p.id "
+                    "LEFT JOIN catalog_metadata m ON m.printing_id = p.id "
+                    "LEFT JOIN catalog_sync_issues s ON s.printing_id = p.id "
+                    "AND s.provider = m.provider "
+                    "GROUP BY p.game ORDER BY p.game"
+                )
+                for row in rows:
+                    print("{}: {}/{} enriquecidas".format(
+                        row["game"], row["enriched"], row["total"]
+                    ))
+                issues = db.execute(
+                    "SELECT p.game, c.name, p.set_code, p.collector_number, "
+                    "s.provider, s.reason FROM catalog_sync_issues s "
+                    "JOIN printings p ON p.id = s.printing_id "
+                    "JOIN cards c ON c.id = p.card_id "
+                    "WHERE p.id IN (SELECT DISTINCT printing_id FROM inventory) "
+                    "ORDER BY p.game, c.name"
+                )
+                for row in issues:
+                    print("PENDIENTE {} {} {} {} [{}]: {}".format(*row))
     except (OSError, sqlite3.Error, SnapshotImportError, csv.Error) as error:
         print("ERROR: {}".format(error), file=sys.stderr)
         return 2
