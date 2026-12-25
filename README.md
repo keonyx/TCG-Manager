@@ -1,4 +1,4 @@
-# TCG Manager v0.3.0
+# TCG Manager v0.4.0-dev
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
@@ -37,6 +37,14 @@ La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servido
 Fuentes: [Reglas Magic](https://magic.wizards.com/en/rules), [lista de cartas prohibidas y restringidas](https://magic.wizards.com/en/banned-restricted-list), [reglas Gundam](https://www.gundam-gcg.com/en/rules/), [restricciones Gundam](https://www.gundam-gcg.com/en/news/01_279.html) y [reglas BO3](https://www.gundam-gcg.com/en/news/best-of-three.html).
 
 Sorted aporta las cantidades físicas y las ubicaciones originales de cada instantánea. TCG Manager almacena los movimientos locales en SQLite y los aplica sobre la última importación. Si una importación modifica el stock de origen, las copias faltantes aparecen en **Actividad > Asignaciones pendientes**, donde puedes liberar la cantidad faltante explícitamente. Los movimientos locales se exportan desde la interfaz. Las consultas CLI mantienen el historial de Sorted como fuente de origen. La organización local se guarda en TCG Manager y no se sincroniza con Sorted.
+
+### Ventas e intercambios
+
+- Desde **Colección** o **Carpetas**, pulsa **Comerciar** sobre una impresión disponible, o abre **Ventas e intercambios** y crea una operación. Puedes combinar diferentes impresiones y juegos en una misma operación. Para entregar una carta asignada a un deck, muévela primero a una carpeta.
+- Añade las copias entregadas y sus precios unitarios en CLP, USD o EUR. Para un intercambio, indica también las copias recibidas, su impresión exacta (existente o nueva), condición, carpeta de recepción, valor opcional y diferencia en dinero si corresponde. Las copias nuevas pueden enriquecerse con la siguiente sincronización del catálogo.
+- Registra un contacto y una nota opcionales. La operación se guarda de forma transaccional, actualiza las existencias y queda en el historial con su fecha, detalle, dinero neto y estado de conciliación. Los importes se conservan en su moneda original.
+- Se pueden anular operaciones pendientes si sus copias siguen disponibles para revertir el ajuste. Si una carta recibida está asignada a otra lista, devuélvela a su origen antes de anular cuando sea necesario.
+- Al importar otro CSV completo, marca cuáles operaciones comerciales ya están reflejadas en Sorted. Las demás conservan su ajuste local. La conciliación se aplica con la nueva instantánea y se rechazan las combinaciones que dejarían cantidades negativas. En la CLI se pueden usar `--reconcile-operation ID` (repetible) o `--keep-commerce`.
 
 ### Línea de comandos
 
@@ -90,6 +98,6 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 - **0.1.0:** inventario SQLite, importación CSV e historial.
 - **0.2.0:** integración de Scryfall y Deckodex para enriquecer el catálogo.
 - **0.3.0:** interfaz gráfica local, organización por carpetas, agrupación de cartas, edición y validación de decks.
-- **0.4.0:** ventas e intercambios.
+- **0.4.0-dev:** ventas e intercambios en desarrollo.
 - **0.5.0:** Deck Builder inteligente.
 

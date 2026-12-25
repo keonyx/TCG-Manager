@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
 INSERT OR IGNORE INTO schema_version VALUES (1);
 INSERT OR IGNORE INTO schema_version VALUES (2);
 INSERT OR IGNORE INTO schema_version VALUES (3);
+INSERT OR IGNORE INTO schema_version VALUES (4);
 
 CREATE TABLE IF NOT EXISTS games (
   code TEXT PRIMARY KEY,
@@ -162,10 +163,69 @@ CREATE TABLE IF NOT EXISTS local_moves (
 CREATE INDEX IF NOT EXISTS local_moves_source
   ON local_moves(source_location_id, printing_id, source_board, condition);
 
+-- Operaciones comerciales locales. Las instantáneas de Sorted conservan su historial.
+CREATE TABLE IF NOT EXISTS commerce_operations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id TEXT NOT NULL UNIQUE,
+  request_fingerprint TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('sale', 'trade')),
+  created_at TEXT NOT NULL,
+  party TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  currency TEXT NOT NULL CHECK(currency IN ('USD','CLP','EUR')),
+  cash_minor INTEGER NOT NULL,
+  reconciled_import_id INTEGER REFERENCES imports(id),
+  voided_at TEXT,
+  CHECK(kind <> 'sale' OR cash_minor > 0),
+  CHECK(reconciled_import_id IS NULL OR voided_at IS NULL)
+);
+
+CREATE TABLE IF NOT EXISTS commerce_lines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  operation_id INTEGER NOT NULL REFERENCES commerce_operations(id),
+  direction TEXT NOT NULL CHECK(direction IN ('out','in')),
+  printing_id INTEGER NOT NULL REFERENCES printings(id),
+  source_location_id INTEGER NOT NULL REFERENCES locations(id),
+  source_board TEXT NOT NULL DEFAULT '',
+  condition TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  unit_value_minor INTEGER CHECK(unit_value_minor >= 0),
+  location_name TEXT NOT NULL,
+  move_target_list_id INTEGER REFERENCES local_lists(id),
+  move_target_location_id INTEGER REFERENCES locations(id),
+  move_target_board TEXT NOT NULL DEFAULT '',
+  CHECK(move_target_list_id IS NULL OR move_target_location_id IS NULL)
+);
+CREATE INDEX IF NOT EXISTS commerce_lines_operation ON commerce_lines(operation_id);
+
+CREATE VIEW IF NOT EXISTS commerce_adjustments AS
+ SELECT l.source_location_id, l.printing_id, l.source_board, l.condition,
+        SUM(CASE l.direction WHEN 'in' THEN l.quantity ELSE -l.quantity END) AS delta
+ FROM commerce_lines l JOIN commerce_operations o ON o.id=l.operation_id
+ WHERE o.reconciled_import_id IS NULL AND o.voided_at IS NULL
+ GROUP BY l.source_location_id, l.printing_id, l.source_board, l.condition;
+
 CREATE VIEW IF NOT EXISTS latest_import AS
   SELECT * FROM imports WHERE id = (SELECT MAX(id) FROM imports);
 
-CREATE VIEW IF NOT EXISTS inventory AS
+DROP VIEW IF EXISTS inventory;
+CREATE VIEW inventory AS
+  WITH stock AS (
+    SELECT h.import_id, h.location_id, h.printing_id, h.board, h.condition,
+           h.quantity + COALESCE(a.delta, 0) AS quantity,
+           h.market_price_minor, h.market_status
+    FROM holdings h JOIN latest_import i ON i.id=h.import_id
+    LEFT JOIN commerce_adjustments a ON a.source_location_id=h.location_id AND a.printing_id=h.printing_id
+      AND a.source_board=h.board AND a.condition=h.condition
+    UNION ALL
+    SELECT i.id, a.source_location_id, a.printing_id, a.source_board, a.condition,
+           a.delta, NULL, 'unpriced'
+    FROM commerce_adjustments a CROSS JOIN latest_import i
+    WHERE a.delta > 0 AND NOT EXISTS(
+      SELECT 1 FROM holdings h WHERE h.import_id=i.id AND h.location_id=a.source_location_id
+      AND h.printing_id=a.printing_id AND h.board=a.source_board AND h.condition=a.condition
+    )
+  )
   SELECT h.import_id, l.game, l.list_type, l.name AS location,
          l.parent_type, l.parent_name, l.format, l.status,
          c.name AS card_name, p.set_code, p.set_name,
@@ -182,11 +242,12 @@ CREATE VIEW IF NOT EXISTS inventory AS
              WHERE n.game = l.game AND n.card_name = c.name AND n.status = 'open'
            ) THEN h.market_price_minor * h.quantity
          END AS market_total_minor
-  FROM holdings h
+  FROM stock h
   JOIN latest_import i ON i.id = h.import_id
   JOIN locations l ON l.id = h.location_id
   JOIN printings p ON p.id = h.printing_id
-  JOIN cards c ON c.id = p.card_id;
+  JOIN cards c ON c.id = p.card_id
+  WHERE h.quantity > 0;
 
 CREATE VIEW IF NOT EXISTS decks AS
   SELECT DISTINCT game, location AS deck_name, parent_type, parent_name, format

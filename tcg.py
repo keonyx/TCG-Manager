@@ -16,7 +16,7 @@ import unicodedata
 
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.3.0"
+VERSION = "0.4.0-dev"
 GAMES = {"mtg", "gun"}
 MARKET = "Current Price (tcgplayer_marketsellprice)"
 FIELDS = {
@@ -224,8 +224,43 @@ def read_snapshot(path):
     return digest, raw_rows, groups, metadata, warnings
 
 
+def ensure_printing(db, identity, info):
+    game, set_code, number_key, finish_key, language_key = identity
+    card_key, name, set_name, finish, display_number, rarity = info
+    db.execute("INSERT OR IGNORE INTO cards(game, name_key, name) VALUES (?, ?, ?)",
+               (game, card_key, name))
+    card_id = db.execute("SELECT id FROM cards WHERE game = ? AND name_key = ?",
+                         (game, card_key)).fetchone()[0]
+    printing = db.execute(
+        "SELECT id, card_id FROM printings WHERE game = ? AND set_code = ? "
+        "AND lower(collector_number) = ? AND finish_key = ? AND language = ?",
+        (game, set_code, number_key, finish_key, language_key)).fetchone()
+    if printing is None:
+        return db.execute(
+            "INSERT INTO printings(card_id, game, set_code, set_name, collector_number, finish, "
+            "finish_key, language, rarity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (card_id, game, set_code, set_name, display_number, finish, finish_key, language_key, rarity)
+        ).lastrowid
+    if printing["card_id"] != card_id:
+        raise SnapshotImportError("Conflicto de identidad con el catálogo previo: {}.".format(identity))
+    return printing["id"]
+
+
+def check_commerce_stock(db):
+    short = db.execute(
+        "SELECT c.name, l.name AS location FROM commerce_adjustments a "
+        "JOIN locations l ON l.id=a.source_location_id JOIN printings p ON p.id=a.printing_id "
+        "JOIN cards c ON c.id=p.card_id LEFT JOIN holdings h "
+        "ON h.import_id=(SELECT MAX(id) FROM imports) AND h.location_id=a.source_location_id "
+        "AND h.printing_id=a.printing_id AND h.board=a.source_board AND h.condition=a.condition "
+        "WHERE COALESCE(h.quantity,0)+a.delta < 0 LIMIT 1").fetchone()
+    if short:
+        raise SnapshotImportError("Las operaciones pendientes dejarían stock negativo para {} en {}. "
+                                  "Revisa las operaciones reflejadas en Sorted.".format(short["name"], short["location"]))
+
+
 def import_snapshot(db, path, currency=None, allow_missing_lists=False,
-                    allow_historical=False):
+                    allow_historical=False, reconcile_ids=None):
     digest, raw, groups, metadata, warnings = read_snapshot(path)
     total = sum(group["quantity"] for group in groups.values())
     locations = {key[0] for key in groups}
@@ -233,6 +268,8 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
     try:
         db.execute("BEGIN IMMEDIATE")
         latest = db.execute("SELECT * FROM latest_import").fetchone()
+        if latest and latest["sha256"] == digest and reconcile_ids:
+            raise SnapshotImportError("Para conciliar operaciones se necesita una instantánea nueva de Sorted.")
         if latest and latest["sha256"] == digest and latest["currency"] == currency:
             db.rollback()
             return {
@@ -241,6 +278,15 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
                 "quantity": latest["total_quantity"],
                 "warnings": [],
             }
+
+        pending_ids = {row[0] for row in db.execute(
+            "SELECT id FROM commerce_operations WHERE reconciled_import_id IS NULL AND voided_at IS NULL")}
+        if pending_ids and reconcile_ids is None:
+            raise SnapshotImportError("Indica qué operaciones comerciales ya están reflejadas en el CSV, "
+                                      "o confirma que se conservarán todas como pendientes.")
+        if reconcile_ids is not None and (not isinstance(reconcile_ids, list)
+                or any(type(i) is not int for i in reconcile_ids) or not set(reconcile_ids) <= pending_ids):
+            raise SnapshotImportError("Selección de operaciones comerciales no válida. Actualiza el inventario.")
 
         historical = db.execute(
             "SELECT id FROM imports WHERE sha256 = ? "
@@ -262,6 +308,24 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
             )
         }
         missing = previous - locations
+        if missing and reconcile_ids:
+            expected = defaultdict(lambda: defaultdict(int))
+            for row in db.execute(
+                "SELECT l.game,l.list_type,l.name,l.parent_type,l.parent_name,l.format,"
+                "h.printing_id,h.board,h.condition,h.quantity FROM holdings h "
+                "JOIN locations l ON l.id=h.location_id JOIN latest_import i ON i.id=h.import_id"):
+                expected[tuple(row)[:6]][tuple(row)[6:9]] += row["quantity"]
+            for row in db.execute(
+                "SELECT l.game,l.list_type,l.name,l.parent_type,l.parent_name,l.format,"
+                "a.printing_id,a.source_board,a.condition,a.quantity,a.direction FROM commerce_lines a "
+                "JOIN locations l ON l.id=a.source_location_id WHERE a.operation_id IN (" +
+                ",".join("?" for _ in reconcile_ids) + ")", tuple(reconcile_ids)):
+                expected[tuple(row)[:6]][tuple(row)[6:9]] += row["quantity"] * (1 if row["direction"] == "in" else -1)
+            emptied = {location for location in missing if not any(expected[location].values())}
+            if emptied:
+                warnings.append(("commerce_empty_lists", "Listas vaciadas por operaciones conciliadas: " +
+                                 ", ".join(sorted(location[2] for location in emptied))))
+            missing -= emptied
         if missing and not allow_missing_lists:
             raise SnapshotImportError(
                 "Faltan listas de la exportación anterior: {}. Exporte toda la "
@@ -293,39 +357,7 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
 
         printing_ids = {}
         for identity, info in sorted(metadata.items()):
-            game, set_code, number_key, finish_key, language_key = identity
-            card_key, name, set_name, finish, display_number, rarity = info
-            db.execute(
-                "INSERT OR IGNORE INTO cards(game, name_key, name) VALUES (?, ?, ?)",
-                (game, card_key, name),
-            )
-            card_id = db.execute(
-                "SELECT id FROM cards WHERE game = ? AND name_key = ?",
-                (game, card_key),
-            ).fetchone()[0]
-            printing = db.execute(
-                "SELECT id, card_id FROM printings WHERE game = ? AND set_code = ? "
-                "AND lower(collector_number) = ? AND finish_key = ? AND language = ?",
-                (game, set_code, number_key, finish_key, language_key),
-            ).fetchone()
-            if printing is None:
-                db.execute(
-                    "INSERT INTO printings "
-                    "(card_id, game, set_code, set_name, collector_number, finish, "
-                    "finish_key, language, rarity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (card_id, game, set_code, set_name, display_number, finish,
-                     finish_key, language_key, rarity),
-                )
-                printing = db.execute(
-                    "SELECT id, card_id FROM printings WHERE game = ? AND set_code = ? "
-                    "AND collector_number = ? AND finish_key = ? AND language = ?",
-                    (game, set_code, display_number, finish_key, language_key),
-                ).fetchone()
-            if printing["card_id"] != card_id:
-                raise SnapshotImportError(
-                    "Conflicto de identidad con el catálogo previo: {}.".format(identity)
-                )
-            printing_ids[identity] = printing["id"]
+            printing_ids[identity] = ensure_printing(db, identity, info)
 
         cursor = db.execute(
             "INSERT INTO imports "
@@ -357,6 +389,9 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
             "INSERT INTO import_warnings VALUES (?, ?, ?)",
             [(import_id, code, detail) for code, detail in warnings],
         )
+        db.executemany("UPDATE commerce_operations SET reconciled_import_id=? WHERE id=?",
+                       [(import_id, identifier) for identifier in set(reconcile_ids or [])])
+        check_commerce_stock(db)
         db.commit()
     except Exception:
         db.rollback()
@@ -389,6 +424,8 @@ def print_summary(db):
         )
     )
     print("Moneda: {}".format(latest["currency"] or "no declarada en CSV"))
+    effective = db.execute("SELECT COALESCE(SUM(quantity),0) FROM inventory").fetchone()[0]
+    print("Existencias vigentes con operaciones comerciales: {} cartas.".format(effective))
     rows = db.execute(
         "SELECT game, status, location, SUM(quantity) AS cards, COUNT(*) AS records, "
         "SUM(market_total_minor) AS value_minor, "
@@ -472,6 +509,9 @@ def build_parser():
     import_parser.add_argument("--currency")
     import_parser.add_argument("--allow-missing-lists", action="store_true")
     import_parser.add_argument("--allow-historical", action="store_true")
+    reconciliation = import_parser.add_mutually_exclusive_group()
+    reconciliation.add_argument("--reconcile-operation", type=int, action="append")
+    reconciliation.add_argument("--keep-commerce", action="store_true")
 
     subparsers.add_parser("summary", help="resumen del inventario vigente")
     list_parser = subparsers.add_parser("list", help="listar inventario")
@@ -507,6 +547,7 @@ def main(argv=None):
                     db, args.csv, currency=args.currency,
                     allow_missing_lists=args.allow_missing_lists,
                     allow_historical=args.allow_historical,
+                    reconcile_ids=[] if args.keep_commerce else args.reconcile_operation,
                 )
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "summary":

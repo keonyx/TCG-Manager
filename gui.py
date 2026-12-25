@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlsplit
 import webbrowser
 
 import catalog
+import commerce
 import deck_validation
 import organizer
 import tcg
@@ -61,10 +62,11 @@ class Application:
                                       "import_id=(SELECT MAX(id) FROM imports)")
             reviews = query_rows(db, "SELECT * FROM review_notes WHERE status='open' ORDER BY id")
             runs = query_rows(db, "SELECT * FROM catalog_sync_runs ORDER BY id DESC LIMIT 10")
+            operations = commerce.history(db)
         return {"version": tcg.VERSION, "token": self.token, "rows": rows,
                 "imports": imports, "warnings": warnings, "reviews": reviews,
                 "runs": runs, "job": job, "lists": lists, "conflicts": conflicts,
-                "validations": validations}
+                "validations": validations, "operations": operations}
 
     def organize(self, operation, data):
         if not self.write_lock.acquire(blocking=False):
@@ -76,7 +78,7 @@ class Application:
         finally:
             self.write_lock.release()
 
-    def import_csv(self, name, raw, currency):
+    def import_csv(self, name, raw, currency, reconcile_ids=None):
         if not self.write_lock.acquire(blocking=False):
             raise RuntimeError("Hay otra operación en curso.")
         try:
@@ -90,7 +92,7 @@ class Application:
                 source = Path(temp) / filename
                 source.write_bytes(raw)
                 with closing(self.connect()) as db:
-                    return tcg.import_snapshot(db, source, currency=currency)
+                    return tcg.import_snapshot(db, source, currency=currency, reconcile_ids=reconcile_ids)
         finally:
             self.write_lock.release()
 
@@ -190,13 +192,15 @@ class Handler(BaseHTTPRequestHandler):
                 raw = self.rfile.read(size)
                 if len(raw) != size:
                     raise ValueError("Archivo incompleto.")
+                selection = self.headers.get("X-Commerce-Reconcile")
+                reconcile_ids = json.loads(selection) if selection is not None else None
                 result = app.import_csv(unquote(self.headers.get("X-Filename", "collection.csv")),
-                                        raw, currency)
+                                        raw, currency, reconcile_ids)
                 self.send_json(200, result)
             elif path == "/api/sync":
                 app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
                 self.send_json(202, {"status": "running"})
-            elif path in ("/api/lists", "/api/move", "/api/resolve"):
+            elif path in ("/api/lists", "/api/move", "/api/resolve", "/api/commerce", "/api/commerce/void"):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 100000:
                     raise ValueError("Solicitud de organización inválida.")
@@ -205,7 +209,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Solicitud de organización inválida.")
                 operations = {"/api/lists": organizer.save_list,
                               "/api/move": organizer.move_cards,
-                              "/api/resolve": organizer.resolve_conflict}
+                              "/api/resolve": organizer.resolve_conflict,
+                              "/api/commerce": commerce.register,
+                              "/api/commerce/void": commerce.void}
                 self.send_json(200, app.organize(operations[path], data))
             else:
                 self.send_json(404, {"error": "Ruta no encontrada."})

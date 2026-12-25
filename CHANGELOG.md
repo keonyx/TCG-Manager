@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0-dev
+
+- Registro de ventas e intercambios con múltiples impresiones de Magic y Gundam, cantidades, contacto, notas, precios y diferencia monetaria.
+- Ajustes de inventario transaccionales, registro de cartas recibidas (incluidas impresiones nuevas) y anulación de operaciones pendientes con control de stock.
+- Historial comercial y conciliación explícita de operaciones con nuevas instantáneas de Sorted.
+
 ## 0.3.0 — 2026-12-25
 
 - Primera interfaz gráfica local con inventario en tabla y galería, filtros, detalle de carta, decks físicos y composición, e historial.

@@ -26,10 +26,12 @@ def list_records(db):
     for row in db.execute(
         "SELECT l.* FROM locations l WHERE l.id IN "
         "(SELECT location_id FROM holdings WHERE import_id=(SELECT MAX(id) FROM imports)) "
-        "OR l.id IN (SELECT target_location_id FROM local_moves)"
+        "OR l.id IN (SELECT target_location_id FROM local_moves) "
+        "OR l.id IN (SELECT source_location_id FROM commerce_adjustments)"
     ):
         entry = dict(row)
-        entry.update(key=list_key("i", row["id"]), local=False, kind=row["list_type"])
+        entry.update(key=list_key("i", row["id"]), local=False, kind=row["list_type"],
+                     commerce=row["parent_type"] == "TCG Manager" and row["parent_name"] == "Intercambios")
         records[entry["key"]] = entry
     for row in db.execute("SELECT * FROM local_lists ORDER BY game, name"):
         entry = dict(row)

@@ -24,7 +24,7 @@ const safeUrl = value => {
   try { const url = new URL(value); return url.protocol === "https:" ? url.href : ""; }
   catch { return ""; }
 };
-let state = {rows:[], lists:[], conflicts:[], imports:[], warnings:[], reviews:[], runs:[], job:{status:"idle"}};
+let state = {rows:[], lists:[], conflicts:[], imports:[], warnings:[], reviews:[], runs:[], operations:[], job:{status:"idle"}};
 let page = "collection", activeGame = "all", view = "table", selectedDeck = null, selectedFolder = null, pollTimer;
 let editingList = null, listKind = "Folder", moveContext = {};
 let collectionPage = 0;
@@ -101,6 +101,7 @@ const groupPrice = group => {
   const prices = new Set(rows.map(row=>`${row.market_price_minor}:${row.currency}`));
   return prices.size === 1 ? esc(money(group.row.market_price_minor) + (group.row.currency ? " " + group.row.currency : "")) : '<span class="muted">Ver detalle</span>';
 };
+const commerceButton = row => row.status === "deck" ? "" : `<button class="move-button commerce-button" data-commerce="${state.rows.indexOf(row)}">Comerciar</button>`;
 
 function table(groups) {
   if (!groups.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
@@ -111,7 +112,7 @@ function table(groups) {
     <td>${new Set(members.map(r=>r.finish+"|"+r.condition)).size > 1 ? 'Varios acabados o condiciones' : `${esc(row.finish)}<br><span class="muted">${esc(row.condition)}</span>`}</td>
     <td>${group.locations > 1 ? `<strong>${group.locations} ubicaciones</strong>` : `<span class="badge ${esc(row.status)}">${esc(statusName(row.status))}</span><br><span class="muted">${esc(row.location)}</span>`}</td>
     <td class="number">${fmt.format(group.quantity)}</td><td class="price">${groupPrice(group)}</td>
-    <td>${members.length > 1 ? `<button class="move-button" ${groupAttr(group)}>Ver copias</button>` : `<button class="move-button" data-move="${state.rows.indexOf(row)}" title="Mover copias de ${esc(row.card_name)}">↔ Mover</button>`}</td>
+    <td><div class="group-actions">${members.length > 1 ? `<button class="move-button" ${groupAttr(group)}>Ver copias</button>` : `<button class="move-button" data-move="${state.rows.indexOf(row)}" title="Mover copias de ${esc(row.card_name)}">↔ Mover</button>${commerceButton(row)}`}</div></td>
     </tr>`; }).join("")}</tbody></table></div>`;
 }
 
@@ -203,13 +204,13 @@ function renderFolders() {
   $("folder-grid").innerHTML = all.length ? all.map((folder,index) =>
     `<button class="deck-card folder-card ${folder.key === selectedFolder ? "active" : ""}" data-folder="${index}">
     <span class="folder-symbol ${gameClass(folder.game)}">▣</span><div><span class="card-subtitle">${dot(folder.game)} ${gameName(folder.game)}</span>
-    <h3>${esc(folder.name)}</h3><p>${folder.local ? "Carpeta local" : "Importada desde Sorted"}</p><span class="deck-quantity">${sum(folder.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
+    <h3>${esc(folder.name)}</h3><p>${folder.local || folder.commerce ? "Carpeta local" : "Importada desde Sorted"}</p><span class="deck-quantity">${sum(folder.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
     : '<div class="empty">Crea una carpeta para organizar tus cartas.</div>';
   const folder = all.find(item => item.key === selectedFolder);
   $("folder-detail").hidden = !folder;
   if (!folder) return;
   $("folder-title").textContent = folder.name;
-  $("folder-description").textContent = `${gameName(folder.game)} · ${sum(folder.rows)} cartas · ${folder.local ? "Carpeta local" : "Sorted"}`;
+  $("folder-description").textContent = `${gameName(folder.game)} · ${sum(folder.rows)} cartas · ${folder.local || folder.commerce ? "Carpeta local" : "Sorted"}`;
   $("edit-folder").hidden = !folder.local;
   $("folder-rows").innerHTML = table(groupRows(folder.rows));
 }
@@ -252,15 +253,16 @@ function render() {
   renderDecks();
   renderFolders();
   renderActivity();
+  renderCommerce();
   $("sync-button").disabled = state.job.status === "running";
   $("sync-button").textContent = state.job.status === "running" ? "↻ Sincronizando…" : "↻ Sincronizar";
 }
 
 function setPage(next) {
   page = next;
-  ["collection","folders","decks","activity"].forEach(name => $(name + "-page").hidden = name !== page);
+  ["collection","folders","decks","activity","commerce"].forEach(name => $(name + "-page").hidden = name !== page);
   document.querySelectorAll("[data-page]").forEach(button => button.classList.toggle("active",button.dataset.page === page));
-  $("breadcrumb").textContent = {collection:"Colección",folders:"Carpetas",decks:"Mis decks",activity:"Actividad"}[page];
+  $("breadcrumb").textContent = {collection:"Colección",folders:"Carpetas",decks:"Mis decks",activity:"Actividad",commerce:"Ventas e intercambios"}[page];
 }
 
 function setGame(game) {
@@ -288,6 +290,7 @@ async function api(path, options = {}) {
 
 async function reload() {
   state = await api("/api/state");
+  state.operations ??= [];
   render();
   if (state.conflicts.length) notice(`${state.conflicts.length} asignaciones requieren revisión. Consulta Actividad.`,true);
 }
@@ -425,6 +428,181 @@ async function resolveConflict(id) {
   } catch(error) { notice(error.message,true); }
 }
 
+const operationName = kind => kind === "sale" ? "Venta" : "Intercambio";
+const isPendingOperation = operation => !operation.voided_at && operation.reconciled_import_id == null;
+const operationMoney = (minor, currency) => new Intl.NumberFormat("es-CL", {
+  style:"currency", currency, currencyDisplay:"code", maximumFractionDigits:currency === "CLP" ? 0 : 2
+}).format(minor / 100);
+const operationStatus = operation => operation.voided_at ? "Anulada" : isPendingOperation(operation) ? "Pendiente de Sorted" : "Conciliada";
+let draft = {outgoing:[],incoming:[]};
+
+function renderCommerce() {
+  const operations = state.operations;
+  const active = operations.filter(operation=>!operation.voided_at);
+  const cash = new Map();
+  active.forEach(operation=>cash.set(operation.currency,(cash.get(operation.currency)||0)+operation.cash_minor));
+  $("commerce-metrics").innerHTML = [
+    metric("Ventas", "$", active.filter(operation=>operation.kind==="sale").length, "Operaciones registradas"),
+    metric("Intercambios", "⇄", active.filter(operation=>operation.kind==="trade").length, "Cartas entregadas y recibidas"),
+    metric("Pendientes de Sorted", "↻", active.filter(isPendingOperation).length, "Ajustes locales de stock"),
+    `<article class="metric"><div class="metric-label">Flujo de dinero neto</div><div class="commerce-balances">${cash.size ? [...cash].map(([currency,value])=>`<strong>${esc(operationMoney(value,currency))}</strong>`).join("") : '<strong>—</strong>'}</div><div class="metric-note">Por moneda registrada</div></article>`
+  ].join("");
+  const filter = $("commerce-filter").value;
+  const selected = operations.filter(operation=>filter==="all" || operation.kind===filter || (filter==="pending" && isPendingOperation(operation)));
+  $("commerce-history").innerHTML = selected.length ? selected.map(operation=>{
+    const outgoing = operation.lines.filter(line=>line.direction==="out"), incoming = operation.lines.filter(line=>line.direction==="in");
+    const lines = (rows,title) => rows.length ? `<div><h4>${title}</h4>${rows.map(line=>`<div class="operation-line"><span><strong>${esc(line.card_name)} · ×${line.quantity}</strong><small>${gameName(line.game)} · ${esc(line.set_code)} ${esc(line.collector_number)} · ${esc(line.finish)} · ${esc(line.condition)} · ${esc(line.location_name)}</small></span><span>${line.unit_value_minor == null ? "—" : esc(operationMoney(line.unit_value_minor*line.quantity,operation.currency))}</span></div>`).join("")}</div>` : "";
+    return `<details class="operation-record"><summary><span><strong>#${operation.id} · ${operationName(operation.kind)}</strong><small>${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}</small></span><span>${sum(outgoing)} entregadas${incoming.length ? ` · ${sum(incoming)} recibidas` : ""}</span><strong>${esc(operationMoney(operation.cash_minor,operation.currency))}</strong><span class="badge ${operation.voided_at ? "validation-invalid" : isPendingOperation(operation) ? "warning" : "available"}">${operationStatus(operation)}</span></summary><div class="operation-detail">${lines(outgoing,"Entregadas")}${lines(incoming,"Recibidas")}${operation.note ? `<p>${esc(operation.note)}</p>` : ""}${isPendingOperation(operation) ? `<button class="button secondary" data-void-operation="${operation.id}">Anular operación</button>` : ""}</div></details>`;
+  }).join("") : '<div class="empty">Todavía no hay operaciones registradas con este filtro.</div>';
+}
+
+function searchMatches(row, query) {
+  return [row.card_name,row.set_code,row.collector_number,row.location,gameName(row.game)].some(value=>String(value??"").toLowerCase().includes(query));
+}
+
+function refreshOutgoing(preselected="") {
+  const search = $("out-search").value.trim().toLowerCase();
+  const previous = preselected || $("out-card").value;
+  const rows = state.rows.filter(row=>row.status!=="deck" && searchMatches(row, search));
+  // Keep the selected exact print visible even when the list is capped.
+  const visible = rows.slice(0,120);
+  const selected = rows.find(row=>row.stock_key===previous);
+  if (selected && !visible.includes(selected)) visible.unshift(selected);
+  $("out-card").innerHTML = visible.length ? visible.map(row=>`<option value="${esc(row.stock_key)}">${esc(row.card_name)} · ${esc(row.set_code)} ${esc(row.collector_number)} · ${esc(row.finish)} · ${esc(row.condition)} · ${esc(row.location)} · ×${row.quantity}</option>`).join("") : '<option value="">Sin cartas disponibles</option>';
+  if (selected) $("out-card").value = previous;
+  refreshOutgoingQuantity();
+}
+
+function refreshOutgoingQuantity() {
+  const key = $("out-card").value;
+  const row = state.rows.find(item=>item.stock_key===key);
+  const added = sum(draft.outgoing.filter(item=>item.stock_key===key));
+  const available = (row?.quantity||0) - added;
+  $("out-qty").max = available;
+  $("out-qty").value = 1;
+  $("add-out").disabled = available <= 0;
+}
+
+function refreshIncoming() {
+  const search = $("in-search").value.trim().toLowerCase(), previous = $("in-card").value;
+  const rows = [...new Map(state.rows.filter(row=>searchMatches(row,search)).map(row=>[row.printing_id,row])).values()].slice(0,120);
+  $("in-card").innerHTML = rows.length ? rows.map(row=>`<option value="${row.printing_id}">${esc(row.card_name)} · ${esc(row.set_code)} ${esc(row.collector_number)} · ${esc(row.finish)} · ${esc(row.language)}</option>`).join("") : '<option value="">Sin coincidencias. Registra una impresión nueva.</option>';
+  if (rows.some(row=>String(row.printing_id)===previous)) $("in-card").value = previous;
+  refreshReceiptFolders();
+}
+
+function refreshReceiptFolders() {
+  const manual = $("in-mode").value === "new";
+  const game = manual ? $("in-game").value : state.rows.find(row=>String(row.printing_id)===$("in-card").value)?.game;
+  const previous = $("in-destination").value;
+  const folders = state.lists.filter(item=>item.kind==="Folder" && !item.local && item.game===game);
+  $("in-destination").innerHTML = '<option value="">Intercambios recibidos (carpeta local)</option>' + folders.map(item=>`<option value="${esc(item.key)}">${esc(item.name)}</option>`).join("");
+  if (folders.some(item=>item.key===previous)) $("in-destination").value = previous;
+  $("in-new").hidden = !manual;
+  $("in-existing").hidden = manual;
+}
+
+function draftAmount(value) { return value === "" ? null : Math.round(Number(value)*100); }
+
+function renderDraft() {
+  const kind = $("operation-kind").value, currency = $("operation-currency").value;
+  $("operation-title").textContent = `Registrar ${operationName(kind).toLowerCase()}`;
+  $("save-operation").textContent = `Registrar ${operationName(kind).toLowerCase()}`;
+  $("incoming-side").hidden = $("cash-field").hidden = kind !== "trade";
+  $("operation-kind").querySelector('option[value="sale"]').disabled = draft.incoming.length > 0;
+  $("operation-currency").disabled = draft.outgoing.length + draft.incoming.length > 0;
+  $("out-value-label").firstChild.textContent = kind === "sale" ? "Precio por copia" : "Valor por copia (opcional)";
+  ["out-value","in-value","cash-adjustment"].forEach(id=>$(id).step=currency==="CLP"?"1":"0.01");
+  const lineHtml = (items, direction) => items.length ? items.map((item,index)=>`<article class="operation-line"><span><strong>${esc(item.label)} · ×${item.quantity}</strong><small>${item.unit_value === "" ? "Sin valoración" : esc(operationMoney(draftAmount(item.unit_value)*item.quantity,currency))}</small></span><button class="move-button" type="button" data-remove-line="${direction}:${index}" aria-label="Quitar ${esc(item.label)}">Quitar</button></article>`).join("") : '<p class="muted">Añade las cartas de esta parte de la operación.</p>';
+  $("out-lines").innerHTML = lineHtml(draft.outgoing,"outgoing");
+  $("in-lines").innerHTML = lineHtml(draft.incoming,"incoming");
+  const cash = kind === "sale" ? draft.outgoing.reduce((total,item)=>total+(draftAmount(item.unit_value)||0)*item.quantity,0) : (draftAmount($("cash-adjustment").value)||0);
+  $("operation-summary").innerHTML = `<span>${sum(draft.outgoing)} entregadas${kind==="trade"?` · ${sum(draft.incoming)} recibidas`:""}</span><strong>${esc(operationMoney(cash,currency))}</strong>`;
+  $("save-operation").disabled = !draft.outgoing.length || (kind==="trade" && !draft.incoming.length);
+  refreshOutgoingQuantity();
+}
+
+function openCommerce(kind, row=null) {
+  draft = {request_id:crypto.randomUUID(),outgoing:[],incoming:[]};
+  $("commerce-form").reset();
+  $("operation-kind").querySelector('option[value="sale"]').disabled = false;
+  $("operation-kind").value = kind;
+  $("operation-currency").value = state.imports[0]?.currency || "CLP";
+  $("operation-error").textContent = "";
+  $("out-search").value = row?.card_name || "";
+  refreshOutgoing(row?.stock_key || "");
+  refreshIncoming(); renderDraft();
+  $("commerce-dialog").showModal();
+}
+
+function addDraftLine(direction) {
+  const outgoing = direction === "outgoing", qtyField = $(outgoing?"out-qty":"in-qty"), valueField=$(outgoing?"out-value":"in-value");
+  const qty = Number(qtyField.value), value = valueField.value;
+  const currency = $("operation-currency").value;
+  if (!Number.isInteger(qty) || qty<=0 || !qtyField.checkValidity()) throw new Error("Introduce una cantidad válida de copias.");
+  if (value !== "" && (!valueField.checkValidity() || Number(value)<0 || (currency === "CLP" && !Number.isInteger(Number(value))))) throw new Error("Introduce un importe válido para la moneda.");
+  if (outgoing) {
+    if ($("operation-kind").value==="sale" && !(Number(value)>0)) throw new Error("Introduce el precio de venta por copia.");
+    const row = state.rows.find(item=>item.stock_key===$("out-card").value);
+    if (!row || row.quantity < qty+sum(draft.outgoing.filter(item=>item.stock_key===row.stock_key))) throw new Error("No hay suficientes copias.");
+    draft.outgoing.push({stock_key:row.stock_key, quantity:qty, unit_value:value, label:`${row.card_name} · ${row.set_code} ${row.collector_number} · ${row.location}`});
+  } else {
+    let item;
+    if ($("in-mode").value === "existing") {
+      const row = state.rows.find(row=>String(row.printing_id)===$("in-card").value);
+      if (!row) throw new Error("Selecciona una impresión o registra una nueva.");
+      item = {printing_id:row.printing_id,label:`${row.card_name} · ${row.set_code} ${row.collector_number}`};
+    } else {
+      item = {game:$("in-game").value,card_name:$("in-name").value.trim(),set_code:$("in-set").value.trim(),collector_number:$("in-number").value.trim(),set_name:$("in-set-name").value.trim(),finish:$("in-finish").value.trim(),language:$("in-language").value.trim(),rarity:$("in-rarity").value.trim()};
+      if (![item.card_name,item.set_code,item.collector_number,item.finish,item.language].every(Boolean)) throw new Error("Completa el nombre, código, número, acabado e idioma.");
+      item.label=`${item.card_name} · ${item.set_code} ${item.collector_number}`;
+    }
+    const condition = $("in-condition").value.trim();
+    if (!condition) throw new Error("Introduce la condición de la carta recibida.");
+    draft.incoming.push({...item,quantity:qty,unit_value:value,condition,destination:$("in-destination").value});
+  }
+  valueField.value="";
+  $("operation-error").textContent="";
+  renderDraft();
+}
+
+$("commerce-filter").addEventListener("change",renderCommerce);
+$("new-sale").addEventListener("click",()=>openCommerce("sale"));
+$("new-trade").addEventListener("click",()=>openCommerce("trade"));
+$("close-commerce").addEventListener("click",()=>$("commerce-dialog").close());
+$("operation-kind").addEventListener("change",renderDraft);
+$("operation-currency").addEventListener("change",renderDraft);
+$("cash-adjustment").addEventListener("input",renderDraft);
+$("out-search").addEventListener("input",()=>refreshOutgoing());
+$("out-card").addEventListener("change",refreshOutgoingQuantity);
+$("in-search").addEventListener("input",refreshIncoming);
+["in-card","in-mode","in-game"].forEach(id=>$(id).addEventListener("change",refreshReceiptFolders));
+[["add-out","outgoing"],["add-in","incoming"]].forEach(([id,direction])=>$(id).addEventListener("click",()=>{
+  try { addDraftLine(direction); } catch(error) { $("operation-error").textContent=error.message; }
+}));
+$("commerce-dialog").addEventListener("click",event=>{
+  const remove=event.target.closest("[data-remove-line]");
+  if(remove) { const [direction,index]=remove.dataset.removeLine.split(":"); draft[direction].splice(Number(index),1); renderDraft(); }
+});
+$("commerce-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  $("save-operation").disabled=true; $("operation-error").textContent="";
+  try {
+    await postJson("/api/commerce",{...draft,kind:$("operation-kind").value,currency:$("operation-currency").value,
+      party:$("operation-party").value,note:$("operation-note").value,cash_adjustment:$("cash-adjustment").value});
+    $("commerce-dialog").close(); await reload(); setPage("commerce");
+    notice("Operación registrada y stock actualizado.");
+  } catch(error) { $("operation-error").textContent=error.message; }
+  finally { $("save-operation").disabled=false; }
+});
+$("commerce-history").addEventListener("click",async event=>{
+  const button=event.target.closest("[data-void-operation]");
+  if(!button || !confirm("¿Anular esta operación y revertir el ajuste de inventario?")) return;
+  button.disabled=true;
+  try { await postJson("/api/commerce/void",{id:Number(button.dataset.voidOperation)}); await reload(); notice("Operación anulada. Stock actualizado."); }
+  catch(error) { notice(error.message,true); button.disabled=false; }
+});
+
 function cardDetail(row) {
   const fields = [["Edición",row.set_name],["Código",row.collector_number],["Acabado",row.finish],
     ["Rareza",row.rarity],["Idioma",row.language],["Condición",row.condition],["Copias",row.quantity],
@@ -441,7 +619,7 @@ function cardDetail(row) {
     ${row.rules_text ? `<h3>Texto de la carta</h3><p>${esc(row.rules_text)}</p>` : ""}
     ${review ? `<h3>Revisión física</h3><p>${esc(review.note)}</p>` : ""}
     ${row.catalog_issue ? `<h3>Incidencia de catálogo</h3><p>${esc(row.catalog_issue)}</p>` : ""}
-    <button class="button primary" data-move="${state.rows.indexOf(row)}">↔ Mover copias</button>
+    <div class="group-actions"><button class="button primary" data-move="${state.rows.indexOf(row)}">↔ Mover copias</button>${commerceButton(row)}</div>
     </div></div>`;
   if (!$("card-dialog").open) $("card-dialog").showModal();
 }
@@ -459,11 +637,17 @@ function groupDetail(indices) {
       <small>${esc(item.location)}${item.board ? ` · ${esc(item.board)}` : ""}</small>
       <small>${groupPrice({row:item,members:[item]})}</small></div>
       <div class="group-actions"><button class="move-button" data-card="${state.rows.indexOf(item)}">Ficha</button>
-      <button class="move-button" data-move="${state.rows.indexOf(item)}">Mover</button></div></article>`).join("")}</div></div></div>`;
+      <button class="move-button" data-move="${state.rows.indexOf(item)}">Mover</button>${commerceButton(item)}</div></article>`).join("")}</div></div></div>`;
   if (!$("card-dialog").open) $("card-dialog").showModal();
 }
 
 document.addEventListener("click", event => {
+  const trade = event.target.closest("[data-commerce]");
+  if (trade) {
+    if ($("card-dialog").open) $("card-dialog").close();
+    openCommerce("sale", state.rows[Number(trade.dataset.commerce)]);
+    return;
+  }
   const move = event.target.closest("[data-move]");
   if (move) {
     event.stopPropagation();
@@ -507,6 +691,10 @@ $("close-card").addEventListener("click",()=> $("card-dialog").close());
 $("card-dialog").addEventListener("click",event=> { if(event.target === $("card-dialog")) $("card-dialog").close(); });
 $("import-button").addEventListener("click",()=>{
   $("import-form").reset(); $("currency").value = state.imports[0]?.currency || "";
+  const pending = state.operations.filter(isPendingOperation);
+  $("commerce-reconcile").hidden = pending.length === 0;
+  $("reconcile-confirm").required = pending.length > 0;
+  $("reconcile-items").innerHTML = pending.map(operation=>`<label class="check"><input type="checkbox" data-reconcile-id="${operation.id}"> #${operation.id} · ${operation.kind === "sale" ? "Venta" : "Intercambio"} · ${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}</label>`).join("");
   $("import-error").textContent = ""; $("import-dialog").showModal();
 });
 $("close-import").addEventListener("click",()=> $("import-dialog").close());
@@ -516,9 +704,12 @@ $("import-form").addEventListener("submit",async event=>{
   if (!file || !$("full-confirm").checked) return;
   $("submit-import").disabled = true; $("import-error").textContent = "";
   try {
-    const result = await api("/api/import",{method:"POST",headers:{"X-TCG-Token":state.token,
+    const reconcile = [...document.querySelectorAll("[data-reconcile-id]:checked")].map(item=>Number(item.dataset.reconcileId));
+    const headers = {"X-TCG-Token":state.token,
       "X-Filename":encodeURIComponent(file.name),"X-Full-Snapshot":"yes","X-Currency":$("currency").value,
-      "Content-Type":"application/octet-stream"},body:file});
+      "Content-Type":"application/octet-stream"};
+    if (!$("commerce-reconcile").hidden) headers["X-Commerce-Reconcile"] = JSON.stringify(reconcile);
+    const result = await api("/api/import",{method:"POST",headers,body:file});
     $("import-dialog").close();
     await reload();
     notice(result.status === "unchanged" ? "Esta instantánea ya estaba importada." :
