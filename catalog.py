@@ -20,6 +20,20 @@ SCRYFALL_BASE = "https://api.scryfall.com"
 DECKODEX_BASE = "https://deckodex.com/api/v1"
 BULK_THRESHOLD = 100
 
+# Product lists and printing availability, checked against Wizards and mtg.wtf.
+# https://magic.wizards.com/en/news/announcements/mystery-booster-revealed-2019-11-11
+# https://mtg.wtf/pack/mb1-draft
+# https://mtg.wtf/deck/sld/angels-they-re-just-like-us-but-cooler-and-with-wings
+PRINTING_ALIASES = {
+    ("mb1", "107", "felidar guardian", "mystery booster"): "AER-19",
+    ("mb1", "1497", "time sieve", "mystery booster"): "ARB-31",
+    ("mb1", "1527", "mistmeadow witch", "mystery booster"): "CMA-203",
+    ("mb1", "1675", "great furnace", "mystery booster"): "C18-250",
+    ("mb1", "192", "palace jailer", "mystery booster"): "CN2-18",
+    ("mb1", "57", "cloudshift", "mystery booster"): "A25-7",
+    ("pagl", "31", "swords to plowshares", "angels: they're just like us but cooler and with wings"): "VOC-99",
+}
+
 
 class CatalogError(RuntimeError):
     pass
@@ -134,8 +148,7 @@ def _rules_from_scryfall(card):
 
 
 def fetch_scryfall(printing, fetcher, refresh=False):
-    set_code, _, language = scryfall_printing_key(printing)
-    number = printing["collector_number"]
+    set_code, number, language = scryfall_printing_key(printing)
     url = "{}/cards/{}/{}".format(
         SCRYFALL_BASE, quote(set_code, safe=""), quote(number, safe="")
     )
@@ -155,12 +168,17 @@ def scryfall_key(set_code, number, language):
 
 def scryfall_printing_key(printing):
     set_code = printing["set_code"]
+    number = printing["collector_number"]
+    alias = PRINTING_ALIASES.get(tuple(normalized(dict(printing).get(field)) for field in
+                                      ("set_code", "collector_number", "card_name", "set_name")))
+    if alias:
+        set_code, number = "plst", alias
     # Wizards lists the extended-art Throne of Eldraine cards in ELD.
     # Sorted exports the variants as VELD, with the original collector numbers.
     if (normalized(set_code) == "veld"
             and normalized(dict(printing).get("set_name")) == "throne of eldraine variants"):
         set_code = "eld"
-    return scryfall_key(set_code, printing["collector_number"], printing["language"])
+    return scryfall_key(set_code, number, printing["language"])
 
 
 def match_scryfall(printing, card, fetched_at):
@@ -194,6 +212,7 @@ def match_scryfall(printing, card, fetched_at):
     if normalized(printing["set_code"]) != set_code:
         attributes["catalog_match"] = {
             "source_set": printing["set_code"], "provider_set": card.get("set"),
+            "source_number": printing["collector_number"], "provider_number": card.get("collector_number"),
             "method": "verified_variant_set_alias",
         }
     return {
@@ -289,6 +308,7 @@ def match_deckodex(printing, payload):
         raise CatalogError("Respuesta Deckodex sin lista de cartas")
     target = normalized(printing["collector_number"])
     matches = []
+    alternate_products = set()
     for card in payload["cards"]:
         for card_print in card.get("prints") or []:
             if normalized(card_print.get("cardId")) != target:
@@ -304,9 +324,14 @@ def match_deckodex(printing, payload):
                 same_product = (source_code == normalized(card_print.get("setCode"))
                                 or bool(source_set_name and source_set_name == normalized(product_name)))
             if not same_product:
+                if normalized(card.get("name")) == normalized(printing["card_name"]):
+                    alternate_products.add(product_name or card_print.get("setCode") or "desconocido")
                 continue
             matches.append((card, card_print))
     if len(matches) != 1:
+        if not matches and alternate_products:
+            raise NotFound("Número y nombre encontrados en {}, pero Sorted indica {}. Confirma el producto físico.".format(
+                ", ".join(sorted(alternate_products)), printing["set_code"]))
         raise NotFound("Deckodex: {} coincidencias para {} en {}".format(
             len(matches), printing["collector_number"], printing["set_code"]))
     card, card_print = matches[0]
@@ -418,6 +443,8 @@ def sync_catalog(db, cache_dir, game=None, refresh=False, fetcher=None):
                 else:
                     key = scryfall_printing_key(printing)
                     if bulk_matches.get(key) is None:
+                        if key in {("trk", "441", "en"), ("trk", "442", "en")}:
+                            raise NotFound("Scryfall registra esta impresión TRK en klingon (tlh); Sorted indica inglés (en). Confirma el idioma físico.")
                         raise NotFound("Scryfall no contiene una coincidencia única para {} {}".format(
                             printing["set_code"], printing["collector_number"]))
                     match = match_scryfall(printing, bulk_matches[key], bulk_fetched_at)

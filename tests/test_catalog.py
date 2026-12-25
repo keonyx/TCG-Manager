@@ -139,6 +139,17 @@ class CatalogTests(unittest.TestCase):
                         "/cards/tst/7/en": dict(card, **{field: value})
                     }))
 
+    def test_mystery_booster_alias_preserves_original_number_and_name(self):
+        printing = {"set_code": "MB1", "set_name": "Mystery Booster", "collector_number": "107",
+                    "language": "en", "finish": "Normal", "card_name": "Felidar Guardian"}
+        card = {"object": "card", "id": "list-id", "set": "plst", "collector_number": "AER-19",
+                "lang": "en", "name": "Felidar Guardian", "finishes": ["nonfoil"]}
+        result = catalog.match_scryfall(printing, card, "now")
+        self.assertEqual(result["attributes"]["catalog_match"]["source_number"], "107")
+        self.assertEqual(result["attributes"]["catalog_match"]["provider_number"], "AER-19")
+        with self.assertRaises(catalog.NotFound):
+            catalog.match_scryfall(dict(printing, card_name="Other"), card, "now")
+
     def test_language_cache_keys_differ(self):
         class RecordingFetcher:
             def __init__(self):

@@ -97,6 +97,21 @@ th:first-child, td:first-child { padding-left:22px; } th:last-child, td:last-chi
 .badge.available { color:#9ee8c6; background:#233e34; border-color:#35574b; }
 .badge.deck { color:#c5b6eb; background:#332c46; border-color:#504461; }
 .badge.warning { color:var(--warning); border-color:#68553a; background:#392f20; }
+.badge.validation-valid { color:#9ee8c6; background:#233e34; border-color:#35574b; }
+.badge.validation-invalid { color:#ffc3ba; background:#442a2c; border-color:#774446; }
+.badge.validation-review { color:var(--warning); background:#392f20; border-color:#68553a; }
+.validation-panel { margin:0 22px 18px; padding:15px 17px; background:#151b22; border:1px solid var(--line); border-radius:8px; }
+.validation-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.validation-heading h3 { font-size:15px; margin:0; }
+.validation-panel p { margin:8px 0; }
+.validation-panel ul { padding-left:20px; line-height:1.65; }
+.validation-errors { color:#ffc3ba; }
+.validation-warnings { color:var(--warning); }
+.validation-panel a { color:#a6d6eb; }
+.group-copies { display:grid; gap:8px; }
+.group-copy { display:flex; justify-content:space-between; gap:12px; padding:10px; border:1px solid var(--line); border-radius:7px; }
+.group-copy small { display:block; color:var(--muted); margin-top:4px; }
+.group-actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
 .number { font-variant-numeric:tabular-nums; color:var(--text); font-weight:650; }
 .muted { color:var(--muted); }.price { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .card-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); padding: 0 22px 22px; gap:15px; }

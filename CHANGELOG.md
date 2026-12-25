@@ -10,6 +10,9 @@
 - Paginación de inventario y filtro por carpeta o deck.
 - Sincronización masiva de Scryfall para colecciones grandes, validación de productos reimpresos en Deckodex y acabados especiales.
 - Cobertura y coincidencias pendientes de catálogos visibles desde Actividad.
+- Agrupación por juego y nombre de carta en inventario, galería, decks y carpetas. Detalle de cada impresión, ubicación y cantidad, con movimiento de copias individuales.
+- Validación de construcción de Commander, Standard, Modern, Pioneer y Pauper de Magic y Standard/BO3 de Gundam, con informe de errores y fichas pendientes por deck.
+- Equivalencias verificadas para seis impresiones de Mystery Booster y una de Angels; incidencias de idioma y producto pendientes de revisión física.
 
 ## 0.2.0
 

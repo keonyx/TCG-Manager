@@ -25,8 +25,16 @@ La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servido
 
 - En **Carpetas**, crea una carpeta por juego, edita su nombre y utiliza **Añadir cartas** para clasificar copias libres.
 - En **Mis decks**, crea un deck de Magic o Gundam, elige su formato y añade cartas disponibles. Puedes editar los nombres y formatos de los mazos locales. También puedes modificar la composición de los decks importados de Sorted mediante movimientos.
-- En cualquier inventario o deck, usa **Mover** para cambiar la ubicación de una cantidad concreta de copias, incluso devolver cartas de un deck a una carpeta.
-- La interfaz valida el juego, la sección del deck y el stock disponible. La legalidad competitiva del deck queda pendiente de desarrollo.
+- Las vistas de colección, carpetas y decks agrupan las cartas por juego y nombre. **Ver copias** abre el desglose de impresiones, acabados, idiomas, condiciones, ubicaciones, secciones y cantidades. **Mover** cambia la ubicación de una cantidad concreta del registro elegido.
+- La interfaz comprueba el stock disponible, el juego y las secciones al mover cartas. El informe de construcción del deck se recalcula después de cada movimiento o sincronización.
+
+### Validación de decks
+
+- Magic Commander comprueba las 100 cartas, comandantes y parejas conocidas, identidad de color, cartas legales y límites por identidad de carta. Standard, Modern, Pioneer y Pauper comprueban el mínimo de 60 cartas, el sideboard de hasta 15 y límites de copias, incluidas excepciones explícitas del texto de carta.
+- Gundam Standard y Best of Three comprueban 50 cartas principales, 10 recursos registrados, tipos, dos colores como máximo, cuatro copias por número base y la lista de restricciones del 25 de septiembre de 2026. BO3 permite un sideboard opcional de 10 cartas y aplica los límites al conjunto. Los starter decks oficiales con excepciones requieren revisión manual.
+- Los formatos casuales o fichas sin verificar aparecen como revisión necesaria. La legalidad Magic se obtiene de los metadatos de Scryfall sincronizados; la fecha más antigua del catálogo utilizado aparece en el informe. Las habilidades especiales de pareja no reconocidas, nombres intercambiables y condiciones excepcionales de construcción requieren revisión específica. Los resultados son comprobaciones de construcción y deben revisarse ante cambios de reglas o de listas de prohibiciones.
+
+Fuentes: [Reglas Magic](https://magic.wizards.com/en/rules), [lista de cartas prohibidas y restringidas](https://magic.wizards.com/en/banned-restricted-list), [reglas Gundam](https://www.gundam-gcg.com/en/rules/), [restricciones Gundam](https://www.gundam-gcg.com/en/news/01_279.html) y [reglas BO3](https://www.gundam-gcg.com/en/news/best-of-three.html).
 
 Sorted aporta las cantidades físicas y las ubicaciones originales de cada instantánea. TCG Manager almacena los movimientos locales en SQLite y los aplica sobre la última importación. Si una importación modifica el stock de origen, las copias faltantes aparecen en **Actividad > Asignaciones pendientes**, donde puedes liberar la cantidad faltante explícitamente. Los movimientos locales se exportan desde la interfaz. Las consultas CLI mantienen el historial de Sorted como fuente de origen. La organización local se guarda en TCG Manager y no se sincroniza con Sorted.
 

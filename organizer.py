@@ -15,7 +15,7 @@ def list_key(kind, identifier):
 
 def board_options(game, format_name):
     if game == "gun":
-        return ["Mainboard", "Resource Deck"]
+        return ["Mainboard", "Resource Deck", "Sideboard"] if format_name == "gun_bo3" else ["Mainboard", "Resource Deck"]
     if "commander" in format_name.casefold():
         return ["Main Deck", "Commander", "Sideboard"]
     return ["Main Deck", "Sideboard"]

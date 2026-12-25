@@ -16,6 +16,7 @@ from urllib.parse import unquote, urlsplit
 import webbrowser
 
 import catalog
+import deck_validation
 import organizer
 import tcg
 
@@ -54,6 +55,7 @@ class Application:
         with closing(self.connect()) as db:
             db.execute("BEGIN")
             rows, lists, conflicts = organizer.inventory_state(db)
+            validations = deck_validation.validate_decks(db, rows, lists)
             imports = query_rows(db, "SELECT * FROM imports ORDER BY id DESC LIMIT 30")
             warnings = query_rows(db, "SELECT code, detail FROM import_warnings WHERE "
                                       "import_id=(SELECT MAX(id) FROM imports)")
@@ -61,7 +63,8 @@ class Application:
             runs = query_rows(db, "SELECT * FROM catalog_sync_runs ORDER BY id DESC LIMIT 10")
         return {"version": "0.3.0-dev", "token": self.token, "rows": rows,
                 "imports": imports, "warnings": warnings, "reviews": reviews,
-                "runs": runs, "job": job, "lists": lists, "conflicts": conflicts}
+                "runs": runs, "job": job, "lists": lists, "conflicts": conflicts,
+                "validations": validations}
 
     def organize(self, operation, data):
         if not self.write_lock.acquire(blocking=False):

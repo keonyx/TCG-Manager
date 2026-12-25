@@ -7,7 +7,7 @@ const gameName = game => game === "mtg" ? "Magic" : "Gundam";
 const gameClass = game => game === "mtg" ? "magic" : "gundam";
 const dot = game => `<span class="game-dot ${gameClass(game)}"></span>`;
 const statusName = status => ({available:"Disponible", deck:"En deck", collection:"Colección"}[status] || status);
-const formatName = format => ({gun_standard:"Standard", gun_casual:"Casual", mtg_commander:"Commander",
+const formatName = format => ({gun_standard:"Standard", gun_bo3:"Best of Three", gun_casual:"Casual", mtg_commander:"Commander",
   mtg_standard:"Standard", mtg_pioneer:"Pioneer", mtg_modern:"Modern", mtg_pauper:"Pauper",
   mtg_casual:"Casual"}[format] || format || "Formato no registrado");
 const fmt = new Intl.NumberFormat("es-CL");
@@ -16,6 +16,7 @@ const money = minor => minor == null ? "—" : new Intl.NumberFormat("es-CL", {
 }).format(minor / 100);
 const sum = rows => rows.reduce((total, row) => total + row.quantity, 0);
 const distinct = rows => new Set(rows.map(row => row.printing_id)).size;
+const counted = (quantity, singular, plural) => `${fmt.format(quantity)} ${quantity === 1 ? singular : plural}`;
 const dateLabel = value => value ? new Date(value).toLocaleString("es-CL", {
   day:"2-digit", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit"
 }) : "Sin registros";
@@ -79,25 +80,47 @@ function updateSetFilter() {
   $("location-filter").value = lists.some(list => list.key === oldLocation) ? oldLocation : "all";
 }
 
-function table(rows) {
-  if (!rows.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
-  return `<div class="table-scroll"><table><thead><tr><th>Carta</th><th>Edición</th><th>Acabado</th><th>Ubicación</th><th>Copias</th><th>Precio unit.</th><th>Acción</th></tr></thead>
-  <tbody>${rows.map(row => `<tr data-card="${state.rows.indexOf(row)}" tabindex="0" aria-label="Abrir ${esc(row.card_name)}">
-    <td><div class="card-cell">${image(row,"thumb")}<div><div class="card-name">${esc(row.card_name)}</div><div class="card-subtitle">${dot(row.game)} ${gameName(row.game)} · ${esc(row.rarity || "—")}</div></div></div></td>
-    <td><span class="number">${esc(row.set_code)}</span><br><span class="muted">${esc(row.collector_number)}</span></td>
-    <td>${esc(row.finish)}<br><span class="muted">${esc(row.condition)}</span></td>
-    <td><span class="badge ${esc(row.status)}">${esc(statusName(row.status))}</span><br><span class="muted">${esc(row.location)}</span></td>
-    <td class="number">${fmt.format(row.quantity)}</td><td class="price">${row.review_required ? '<span class="badge warning">Revisar</span>' : row.market_price_minor == null ? '<span class="muted">Sin precio</span>' : esc(money(row.market_price_minor) + (row.currency ? " " + row.currency : ""))}</td>
-    <td><button class="move-button" data-move="${state.rows.indexOf(row)}" title="Mover copias de ${esc(row.card_name)}">↔ Mover</button></td>
-    </tr>`).join("")}</tbody></table></div>`;
+function groupRows(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = `${row.game}:${row.card_name.normalize("NFC").toLowerCase()}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups.values()].map(members => ({members, row:members.find(row=>row.image_url) || members[0],
+    quantity:sum(members), printings:distinct(members), locations:new Set(members.map(row=>row.location_key)).size,
+    price:Math.max(-1,...members.map(row=>row.review_required ? -1 : row.market_price_minor ?? -1))}));
 }
 
-function gallery(rows) {
-  if (!rows.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
-  return `<div class="card-gallery">${rows.map(row => `<button class="gallery-card" data-card="${state.rows.indexOf(row)}">
+const groupAttr = group => group.members.length === 1 ? `data-card="${state.rows.indexOf(group.row)}"` :
+  `data-group="${group.members.map(row=>state.rows.indexOf(row)).join(",")}"`;
+const groupPrice = group => {
+  const rows = group.members;
+  if (rows.some(row=>row.review_required)) return '<span class="badge warning">Revisar</span>';
+  if (rows.every(row=>row.market_price_minor == null)) return '<span class="muted">Sin precio</span>';
+  const prices = new Set(rows.map(row=>`${row.market_price_minor}:${row.currency}`));
+  return prices.size === 1 ? esc(money(group.row.market_price_minor) + (group.row.currency ? " " + group.row.currency : "")) : '<span class="muted">Ver detalle</span>';
+};
+
+function table(groups) {
+  if (!groups.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
+  return `<div class="table-scroll"><table><thead><tr><th>Carta</th><th>Edición</th><th>Acabado</th><th>Ubicación</th><th>Copias</th><th>Precio unit.</th><th>Acción</th></tr></thead>
+  <tbody>${groups.map(group => { const {row,members} = group; return `<tr ${groupAttr(group)} tabindex="0" aria-label="Abrir ${esc(row.card_name)}">
+    <td><div class="card-cell">${image(row,"thumb")}<div><div class="card-name">${esc(row.card_name)}</div><div class="card-subtitle">${dot(row.game)} ${gameName(row.game)} · ${esc(row.rarity || "—")}</div></div></div></td>
+    <td>${group.printings > 1 ? `<strong>${group.printings} impresiones</strong>` : `<span class="number">${esc(row.set_code)}</span><br><span class="muted">${esc(row.collector_number)}</span>`}</td>
+    <td>${new Set(members.map(r=>r.finish+"|"+r.condition)).size > 1 ? 'Varios acabados o condiciones' : `${esc(row.finish)}<br><span class="muted">${esc(row.condition)}</span>`}</td>
+    <td>${group.locations > 1 ? `<strong>${group.locations} ubicaciones</strong>` : `<span class="badge ${esc(row.status)}">${esc(statusName(row.status))}</span><br><span class="muted">${esc(row.location)}</span>`}</td>
+    <td class="number">${fmt.format(group.quantity)}</td><td class="price">${groupPrice(group)}</td>
+    <td>${members.length > 1 ? `<button class="move-button" ${groupAttr(group)}>Ver copias</button>` : `<button class="move-button" data-move="${state.rows.indexOf(row)}" title="Mover copias de ${esc(row.card_name)}">↔ Mover</button>`}</td>
+    </tr>`; }).join("")}</tbody></table></div>`;
+}
+
+function gallery(groups) {
+  if (!groups.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
+  return `<div class="card-gallery">${groups.map(group => {const row=group.row; return `<button class="gallery-card" ${groupAttr(group)}>
   ${image(row,"gallery-image")}<div class="gallery-card-name">${esc(row.card_name)}</div>
-  <div class="gallery-card-meta"><span>${esc(row.set_code)} · ${esc(row.finish)}</span><strong>×${row.quantity}</strong></div>
-  <div class="gallery-card-meta"><span>${gameName(row.game)}</span><span>${esc(statusName(row.status))}</span></div></button>`).join("")}</div>`;
+  <div class="gallery-card-meta"><span>${group.printings > 1 ? `${group.printings} impresiones` : `${esc(row.set_code)} · ${esc(row.finish)}`}</span><strong>×${group.quantity}</strong></div>
+  <div class="gallery-card-meta"><span>${gameName(row.game)}</span><span>${group.locations > 1 ? `${group.locations} ubicaciones` : esc(statusName(row.status))}</span></div></button>`;}).join("")}</div>`;
 }
 
 function renderCollection() {
@@ -111,17 +134,18 @@ function renderCollection() {
     && (set === "all" || row.set_code === set)
     && (!search || [row.card_name,row.set_name,row.set_code,row.collector_number,row.location,row.card_type]
       .some(value => String(value ?? "").toLocaleLowerCase().includes(search))));
-  const compareName = (a,b) => a.card_name.localeCompare(b.card_name);
-  rows.sort(sort === "quantity" ? (a,b) => b.quantity - a.quantity || compareName(a,b)
-    : sort === "value" ? (a,b) => (b.review_required ? -1 : b.market_price_minor ?? -1) - (a.review_required ? -1 : a.market_price_minor ?? -1) || compareName(a,b)
-    : sort === "set" ? (a,b) => a.set_code.localeCompare(b.set_code) || compareName(a,b) : compareName);
-  $("result-count").textContent = `${fmt.format(rows.length)} registros · ${fmt.format(distinct(rows))} impresiones`;
-  $("result-quantity").textContent = `${fmt.format(sum(rows))} cartas físicas`;
+  const groups = groupRows(rows);
+  const compareName = (a,b) => a.row.card_name.localeCompare(b.row.card_name);
+  groups.sort(sort === "quantity" ? (a,b) => b.quantity - a.quantity || compareName(a,b)
+    : sort === "value" ? (a,b) => b.price - a.price || compareName(a,b)
+    : sort === "set" ? (a,b) => a.row.set_code.localeCompare(b.row.set_code) || compareName(a,b) : compareName);
+  $("result-count").textContent = `${counted(groups.length,"carta distinta","cartas distintas")} · ${counted(distinct(rows),"impresión","impresiones")}`;
+  $("result-quantity").textContent = counted(sum(rows),"carta física","cartas físicas");
   $("inventory-description").textContent = state.imports[0] && !state.imports[0].currency ?
     "Precios de Sorted · moneda sin confirmar" : "Cartas, impresiones y ubicaciones registradas.";
-  const totalPages = Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
+  const totalPages = Math.max(1,Math.ceil(groups.length/PAGE_SIZE));
   collectionPage = Math.min(collectionPage,totalPages-1);
-  const visible = rows.slice(collectionPage*PAGE_SIZE,(collectionPage+1)*PAGE_SIZE);
+  const visible = groups.slice(collectionPage*PAGE_SIZE,(collectionPage+1)*PAGE_SIZE);
   $("inventory-results").innerHTML = view === "grid" ? gallery(visible) : table(visible);
   $("pagination").hidden = totalPages===1;
   $("page-number").textContent = `Página ${collectionPage+1} de ${totalPages}`;
@@ -135,7 +159,7 @@ function renderDecks() {
   $("deck-grid").innerHTML = all.length ? all.map((deck,index) =>
     `<button class="deck-card ${deck.key === selectedDeck ? "active" : ""}" data-deck="${index}">${image(deck.cover || {card_name:deck.name},"deck-cover")}
        <div><span class="card-subtitle">${dot(deck.game)} ${gameName(deck.game)}</span><h3>${esc(deck.name)}</h3>
-       <p>${esc(formatName(deck.format))} · ${deck.local ? "Local" : "Sorted"}</p><span class="deck-quantity">${sum(deck.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
+       <p>${esc(formatName(deck.format))} · ${deck.local ? "Local" : "Sorted"}</p><span class="deck-quantity">${sum(deck.rows)}</span> <span class="muted">cartas</span><p>${validationBadge(state.validations?.[deck.key])}</p></div></button>`).join("")
     : '<div class="empty">Todavía no hay decks. Crea uno o importa desde Sorted.</div>';
   const deck = all.find(d => d.key === selectedDeck);
   $("deck-detail").hidden = !deck;
@@ -154,7 +178,23 @@ function renderDecks() {
   const metrics = [["Cartas", sum(deck.rows)], ["Impresiones", distinct(deck.rows)], ...boards];
   $("deck-stats").innerHTML = metrics.map(([label,value]) => `<div class="deck-stat"><small>${esc(label)}</small><strong>${value}</strong></div>`).join("");
   $("deck-composition").innerHTML = `<div class="composition">${[...types].sort((a,b)=>b[1]-a[1]).map(([type,qty])=>`<span class="badge">${esc(type)} · ${qty}</span>`).join("")}</div>`;
-  $("deck-rows").innerHTML = table(deck.rows);
+  renderValidation(state.validations?.[deck.key]);
+  $("deck-rows").innerHTML = table(groupRows(deck.rows));
+}
+
+function validationBadge(report) {
+  const label = {valid:"Cumple comprobaciones",invalid:"Infracciones",review:"Revisión necesaria"}[report?.status] || "Sin validar";
+  return `<span class="badge validation-${esc(report?.status || "review")}">${label}</span>`;
+}
+
+function renderValidation(report) {
+  if(!report) { $("deck-validation").innerHTML=""; return; }
+  const messages = (items, css) => items.length ? `<ul class="${css}">${items.map(item=>`<li>${esc(item)}</li>`).join("")}</ul>` : "";
+  $("deck-validation").innerHTML = `<section class="validation-panel"><div class="validation-heading"><h3>Validación del deck</h3>${validationBadge(report)}</div>
+    ${report.colors.length ? `<p>Colores: ${esc(report.colors.join(" · "))}</p>` : ""}
+    ${messages(report.errors,"validation-errors")}${messages(report.warnings,"validation-warnings")}
+    ${report.status === "valid" ? '<p>Las comprobaciones de construcción y catálogo registradas se cumplen.</p>' : ""}
+    <small class="muted">Catálogo: ${esc(dateLabel(report.catalog_as_of))} · ${report.sources.map((url,index)=>`<a href="${esc(safeUrl(url))}" target="_blank" rel="noreferrer">${index===0 ? "Reglas oficiales" : "Restricciones"} ↗</a>`).join(" · ")}</small></section>`;
 }
 
 function renderFolders() {
@@ -171,7 +211,7 @@ function renderFolders() {
   $("folder-title").textContent = folder.name;
   $("folder-description").textContent = `${gameName(folder.game)} · ${sum(folder.rows)} cartas · ${folder.local ? "Carpeta local" : "Sorted"}`;
   $("edit-folder").hidden = !folder.local;
-  $("folder-rows").innerHTML = table(folder.rows);
+  $("folder-rows").innerHTML = table(groupRows(folder.rows));
 }
 
 function event(title, content) {
@@ -259,7 +299,7 @@ function postJson(path, data) {
 const formats = {
   mtg:[["mtg_commander","Commander"],["mtg_standard","Standard"],["mtg_modern","Modern"],
     ["mtg_pioneer","Pioneer"],["mtg_pauper","Pauper"],["mtg_casual","Casual"]],
-  gun:[["gun_standard","Standard"],["gun_casual","Casual"]]
+  gun:[["gun_standard","Standard"],["gun_bo3","Best of Three"],["gun_casual","Casual"]]
 };
 
 function updateFormats(value = "") {
@@ -402,7 +442,24 @@ function cardDetail(row) {
     ${row.catalog_issue ? `<h3>Incidencia de catálogo</h3><p>${esc(row.catalog_issue)}</p>` : ""}
     <button class="button primary" data-move="${state.rows.indexOf(row)}">↔ Mover copias</button>
     </div></div>`;
-  $("card-dialog").showModal();
+  if (!$("card-dialog").open) $("card-dialog").showModal();
+}
+
+function groupDetail(indices) {
+  const members = indices.split(",").map(index=>state.rows[Number(index)]).filter(Boolean);
+  if (!members.length) return;
+  const group = groupRows(members)[0], row = group.row;
+  $("card-detail").innerHTML = `<div class="detail-layout"><div>${image(row,"detail-image",true)}</div>
+    <div class="detail-right"><span class="card-subtitle">${dot(row.game)} ${gameName(row.game)}</span><h2>${esc(row.card_name)}</h2>
+    <p>${counted(group.quantity,"copia","copias")} · ${counted(group.printings,"impresión","impresiones")} · ${counted(group.locations,"ubicación","ubicaciones")}</p>
+    <h3>Impresiones y ubicaciones</h3><div class="group-copies">${members.map(item=>`<article class="group-copy">
+      <div><strong>${esc(item.set_code)} ${esc(item.collector_number)} · ×${fmt.format(item.quantity)}</strong>
+      <small>${esc(item.finish)} · ${esc(item.language)} · ${esc(item.condition)}</small>
+      <small>${esc(item.location)}${item.board ? ` · ${esc(item.board)}` : ""}</small>
+      <small>${groupPrice({row:item,members:[item]})}</small></div>
+      <div class="group-actions"><button class="move-button" data-card="${state.rows.indexOf(item)}">Ficha</button>
+      <button class="move-button" data-move="${state.rows.indexOf(item)}">Mover</button></div></article>`).join("")}</div></div></div>`;
+  if (!$("card-dialog").open) $("card-dialog").showModal();
 }
 
 document.addEventListener("click", event => {
@@ -414,7 +471,9 @@ document.addEventListener("click", event => {
     return;
   }
   const card = event.target.closest("[data-card]");
-  if (card) cardDetail(state.rows[Number(card.dataset.card)]);
+  if (card) { cardDetail(state.rows[Number(card.dataset.card)]); return; }
+  const group = event.target.closest("[data-group]");
+  if (group) { groupDetail(group.dataset.group); return; }
   const deck = event.target.closest("[data-deck]");
   if (deck) { selectedDeck = decks()[Number(deck.dataset.deck)].key; renderDecks(); }
   const folder = event.target.closest("[data-folder]");
@@ -427,8 +486,10 @@ document.addEventListener("click", event => {
   if (game) setGame(game.dataset.game);
 });
 document.addEventListener("keydown", event => {
-  if ((event.key === "Enter" || event.key === " ") && event.target.matches("tr[data-card]")) {
-    event.preventDefault(); cardDetail(state.rows[Number(event.target.dataset.card)]);
+  if ((event.key === "Enter" || event.key === " ") && event.target.matches("tr[data-card], tr[data-group]")) {
+    event.preventDefault();
+    if (event.target.dataset.group) groupDetail(event.target.dataset.group);
+    else cardDetail(state.rows[Number(event.target.dataset.card)]);
   }
 });
 ["search","status-filter","location-filter","set-filter","sort-filter"].forEach(id => $(id).addEventListener(id === "search" ? "input" : "change",()=>{
