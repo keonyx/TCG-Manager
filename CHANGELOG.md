@@ -1,12 +1,14 @@
 # Changelog
 
-## 0.6.0-dev
+## 0.6.0 — 2026-12-26
 
 - Valoración actualizable por impresión exacta, edición manual en CLP/USD/EUR, restauración del precio de Sorted, actualización masiva USD desde Scryfall y TCGCSV, historial de observaciones y estados de consulta con conservación de precios anteriores cuando no hay coincidencia segura. Migración SQLite a esquema 7.
 - Equivalencias de mercado verificadas para Link Rare, nombres de Turn A Gundam, tokens y reimpresiones promocionales PC02A. Incidencias de mercado persistentes y revisión física de acabados incompatibles con los productos SC01 y PC02A.
 - Inventario, carpetas y decks agrupados por impresión exacta, incluidos códigos de arte alternativo, acabados e idiomas. Precios unitarios por impresión o rangos de valores, códigos visibles en la galería y precios de referencia en ventas e intercambios.
 - Primera versión experimental del simulador de partidas de Magic y Gundam. Entrenamiento individual, duelos simplificados, comparación con el Deck Builder, semilla reproducible, análisis por turno, detalle de una partida y exportación JSON.
 - Preparación y desarrollo diferenciados por juego, revisión de construcción y recursos virtuales explícitos para decks de Gundam incompletos. Las simulaciones utilizan una instantánea de la colección y no modifican el stock.
+- Actualización real de precios de 2.312 impresiones (1.847 de Magic y 465 de Gundam), sin errores de consulta. Se conservan los precios originales de las 26 impresiones pendientes de comprobación física y el historial de valoración de toda la colección.
+- Validación de lanzamiento: 77 pruebas automatizadas superadas, migración comprobada de la versión 0.5.0 al esquema 7, y 5.000 simulaciones reproducidas sobre la colección actualizada. Se conservaron las 6.033 cartas, 10 decks y 6 carpetas.
 
 ## 0.5.0 — 2026-12-26
 
