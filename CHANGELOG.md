@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0-dev
+
+- Primera versión experimental del simulador de partidas de Magic y Gundam. Entrenamiento individual, duelos simplificados, comparación con el Deck Builder, semilla reproducible, análisis por turno, detalle de una partida y exportación JSON.
+- Preparación y desarrollo diferenciados por juego, revisión de construcción y recursos virtuales explícitos para decks de Gundam incompletos. Las simulaciones utilizan una instantánea de la colección y no modifican el stock.
+
 ## 0.5.0 — 2026-12-26
 
 - Motor de recomendación local para Magic y Gundam, guiado por formato, cartas libres, colores, estrategia, curva, temática y restricciones de construcción.

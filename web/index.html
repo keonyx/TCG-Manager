@@ -15,6 +15,7 @@
       <button class="nav-item" data-page="folders"><span class="nav-icon">▣</span>Carpetas</button>
       <button class="nav-item" data-page="decks"><span class="nav-icon">▤</span>Mis decks<span class="nav-count" id="deck-count">—</span></button>
       <button class="nav-item" data-page="builder"><span class="nav-icon">✦</span>Deck Builder</button>
+      <button class="nav-item" data-page="simulator"><span class="nav-icon">◉</span>Simulador</button>
       <button class="nav-item" data-page="commerce"><span class="nav-icon">⇄</span>Ventas e intercambios</button>
       <button class="nav-item" data-page="activity"><span class="nav-icon">↻</span>Actividad</button>
     </nav>
@@ -52,7 +53,7 @@
       <section id="decks-page" hidden>
         <div class="page-heading"><div><div class="eyebrow">MAZOS FÍSICOS</div><h1>Mis decks<span class="accent">.</span></h1><p>Crea mazos y asigna copias de las cartas de tu colección.</p></div><button class="button primary" id="new-deck">＋ Nuevo deck</button></div>
         <div class="deck-grid" id="deck-grid"></div>
-        <section class="inventory-panel" id="deck-detail" hidden><div class="panel-heading"><div><h2 id="deck-title"></h2><p id="deck-description"></p></div><div class="list-actions"><span class="badge" id="deck-tag"></span><button class="button secondary" id="optimize-selected-deck">✦ Mejorar deck</button><button class="button secondary" id="edit-deck">Editar deck</button><button class="button primary" id="add-deck-cards">＋ Añadir cartas</button></div></div><div class="deck-stats" id="deck-stats"></div><div id="deck-validation"></div><div id="deck-composition"></div><div id="deck-rows"></div></section>
+        <section class="inventory-panel" id="deck-detail" hidden><div class="panel-heading"><div><h2 id="deck-title"></h2><p id="deck-description"></p></div><div class="list-actions"><span class="badge" id="deck-tag"></span><button class="button secondary" id="simulate-selected-deck">◉ Simular deck</button><button class="button secondary" id="optimize-selected-deck">✦ Mejorar deck</button><button class="button secondary" id="edit-deck">Editar deck</button><button class="button primary" id="add-deck-cards">＋ Añadir cartas</button></div></div><div class="deck-stats" id="deck-stats"></div><div id="deck-validation"></div><div id="deck-composition"></div><div id="deck-rows"></div></section>
       </section>
       <section id="activity-page" hidden>
         <div class="page-heading"><div><div class="eyebrow">CONTROL DE DATOS</div><h1>Actividad<span class="accent">.</span></h1><p>Historial de importaciones, revisiones y sincronización de catálogos.</p></div></div>
@@ -72,6 +73,35 @@
         <section class="inventory-panel builder-saved"><div class="panel-heading"><div><h2>Planes guardados</h2><p>Recupera un objetivo y recalcula las copias disponibles con el inventario vigente.</p></div><div class="list-actions"><select id="builder-saved" aria-label="Escoger plan"></select><button class="button secondary" id="builder-load">Abrir plan</button></div></div></section>
         <section class="inventory-panel" id="builder-result" hidden><div class="panel-heading"><div><h2 id="builder-result-title">Propuesta de deck</h2><p id="builder-result-summary"></p></div><div id="builder-result-tag"></div></div><div class="builder-result-body"><div class="metrics builder-metrics" id="builder-metrics"></div><div id="builder-validation"></div><div id="builder-notes"></div><div class="builder-plan-actions"><label>Nombre del plan<input id="builder-name" type="text" maxlength="100" placeholder="Nombre para el nuevo deck"></label><button class="button secondary" id="builder-save">Guardar plan</button><button class="button primary" id="builder-build">Asignar copias disponibles</button></div><div class="builder-plan-actions"><button class="button secondary" id="builder-copy-list">Copiar decklist</button><button class="button secondary" id="builder-copy-missing">Copiar faltantes</button><label class="builder-toggle"><input type="checkbox" id="builder-only-missing"> Solo cartas pendientes</label></div><div id="builder-action-error" class="error" role="alert"></div></div><div id="builder-rows"></div></section>
         <section class="inventory-panel" id="optimizer-result" hidden><div class="panel-heading"><div><h2 id="optimizer-title">Diagnóstico y mejoras</h2><p id="optimizer-summary"></p></div><div id="optimizer-tag"></div></div><div class="builder-result-body"><div class="metrics builder-metrics" id="optimizer-metrics"></div><div id="optimizer-diagnosis" class="optimizer-diagnosis"></div><div id="optimizer-profile"></div><div id="optimizer-notes"></div><div class="builder-plan-actions"><label>Carpeta para cartas retiradas<select id="optimizer-return"></select></label><button class="button primary" id="optimizer-apply">Aplicar seleccionadas</button><button class="button secondary" id="optimizer-copy-list">Copiar deck propuesto</button><button class="button secondary" id="optimizer-copy-missing">Copiar faltantes</button></div><div id="optimizer-action-error" class="error" role="alert"></div></div><div id="optimizer-changes"></div></section>
+      </section>
+      <section id="simulator-page" hidden>
+        <div class="page-heading"><div><h1>Simulador de partidas<span class="accent">.</span></h1><p>Evalúa la mano inicial, consistencia, desarrollo y presión de tus decks con partidas automáticas.</p></div></div>
+        <section class="inventory-panel builder-config">
+          <div class="panel-heading"><div><h2>Configurar simulación</h2><p>El modelo experimental usa cartas y metadatos de la colección, recursos y combate básico.</p></div><span class="badge">0.6.0 · Experimental</span></div>
+          <div class="builder-modes" aria-label="Modo de simulación">
+            <button class="builder-mode active" data-simulation-mode="solo" type="button"><strong>Entrenamiento</strong><small>Desarrollo del deck sin oposición.</small></button>
+            <button class="builder-mode" data-simulation-mode="duel" type="button"><strong>Duelo simulado</strong><small>Combate básico contra otro deck propio del mismo formato.</small></button>
+            <button class="builder-mode" data-simulation-mode="compare" type="button"><strong>Comparar mejoras</strong><small>Evalúa la composición actual y las propuestas locales del Deck Builder.</small></button>
+          </div>
+          <form id="simulation-form">
+            <div class="builder-fields simulation-fields">
+              <label>Deck<select id="simulation-deck" required></select></label>
+              <label id="simulation-opponent-field" hidden>Rival<select id="simulation-opponent"></select></label>
+              <label>Partidas<select id="simulation-games"><option>50</option><option>100</option><option selected>200</option><option>500</option><option>1000</option><option>2000</option></select></label>
+              <label>Límite de turnos<select id="simulation-turns"><option>3</option><option>5</option><option>6</option><option selected>8</option><option>10</option><option>12</option></select></label>
+              <label>Posición inicial<select id="simulation-position"><option value="alternate">Alternar</option><option value="first">Primero</option><option value="second">Segundo</option></select></label>
+              <label>Semilla aleatoria<input type="number" min="0" max="4294967295" step="1" value="42" required id="simulation-seed"></label>
+            </div>
+            <div class="simulation-options"><label><input type="checkbox" id="simulation-mulligan" checked> Mulligan automático (un intento)</label><label id="simulation-resources-field" hidden><input type="checkbox" id="simulation-resources" checked> Completar recursos Gundam virtualmente cuando falten</label></div>
+            <div id="simulation-validation" class="simulation-validation"></div>
+            <div class="builder-footer"><button class="button primary" type="submit" id="simulation-run">Simular partidas</button><span id="simulation-progress" role="status" class="muted"></span></div>
+            <div id="simulation-error" class="error" role="alert"></div>
+          </form>
+        </section>
+        <section class="inventory-panel" id="simulation-result" hidden>
+          <div class="panel-heading"><div><h2>Resultados de la simulación</h2><p id="simulation-summary"></p></div><button class="button secondary" id="simulation-export">↓ Exportar JSON</button></div>
+          <div class="builder-result-body"><div id="simulation-outcomes" hidden></div><div id="simulation-cards" class="simulation-cards"></div><div id="simulation-curve"></div><div id="simulation-details"></div><div id="simulation-notes"></div></div>
+        </section>
       </section>
       <section id="commerce-page" hidden>
         <div class="page-heading"><div><h1>Ventas e intercambios<span class="accent">.</span></h1><p>Registra las operaciones de Magic y Gundam desde tu inventario.</p></div><div class="list-actions"><button class="button secondary" id="new-trade">＋ Intercambio</button><button class="button primary" id="new-sale">＋ Venta</button></div></div>

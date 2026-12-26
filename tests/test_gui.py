@@ -232,6 +232,38 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(state["rows"][0]["quantity"], 5)
         self.assertIsNotNone(state["operations"][0]["voided_at"])
 
+    def test_simulator_api_is_reproducible_and_read_only(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token, folder=True, quantity=60), timeout=5):
+            pass
+        source = self.get_state()["rows"][0]
+        with closing(self.server.app.connect()) as db, db:
+            card = {"name": "Test Card", "type_line": "Basic Land — Island", "produced_mana": ["U"],
+                    "color_identity": ["U"], "cmc": 0, "legalities": {"modern": "legal"}}
+            db.execute("INSERT INTO catalog_metadata(printing_id,provider,external_id,fetched_at,attributes_json) VALUES (?,?,?,?,?)",
+                       (source["printing_id"], "scryfall", "test", tcg.utc_now(), json.dumps(card)))
+
+        def post(path, value):
+            request = Request(self.url + path, data=json.dumps(value).encode(),
+                              headers={"X-TCG-Token": token, "Content-Type": "application/json"}, method="POST")
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        deck = post("/api/lists", {"name": "Test Simulation", "game": "mtg", "kind": "Deck", "format": "mtg_modern"})
+        post("/api/move", {"stock_key": source["stock_key"], "target": deck["key"], "quantity": 60, "board": "Main Deck"})
+        before = self.get_state()
+        inputs = {"deck_key": deck["key"], "games": 10, "turns": 3, "seed": 55, "mode": "solo"}
+        report = post("/api/simulator/run", inputs)
+        self.assertEqual(report, post("/api/simulator/run", inputs))
+        self.assertEqual(report["results"][0]["turns"][2]["resources"], 3)
+        self.assertEqual(report["results"][0]["average_played"], 0)
+        with self.assertRaises(HTTPError) as error:
+            post("/api/simulator/run", {**inputs, "games": 2001})
+        self.assertEqual(error.exception.code, 400)
+        after = self.get_state()
+        self.assertEqual(before["rows"], after["rows"])
+        self.assertEqual(before["validations"], after["validations"])
+
 
 if __name__ == "__main__":
     unittest.main()

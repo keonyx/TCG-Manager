@@ -20,6 +20,7 @@ import commerce
 import deck_builder
 import deck_optimizer
 import deck_validation
+import match_simulator
 import organizer
 import tcg
 
@@ -208,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/sync":
                 app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
                 self.send_json(202, {"status": "running"})
-            elif path in ("/api/builder/recommend", "/api/builder/analyse", "/api/builder/load", "/api/builder/improve"):
+            elif path in ("/api/builder/recommend", "/api/builder/analyse", "/api/builder/load", "/api/builder/improve", "/api/simulator/run"):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 250000:
                     raise ValueError("Solicitud de Deck Builder inválida.")
@@ -218,7 +219,8 @@ class Handler(BaseHTTPRequestHandler):
                 operation = {"/api/builder/recommend":deck_builder.recommend,
                              "/api/builder/analyse":deck_builder.published,
                              "/api/builder/load":deck_builder.load_plan,
-                             "/api/builder/improve":deck_optimizer.improve}[path]
+                             "/api/builder/improve":deck_optimizer.improve,
+                             "/api/simulator/run":match_simulator.simulate}[path]
                 self.send_json(200, app.builder_query(operation, data))
             elif path in ("/api/lists", "/api/move", "/api/resolve", "/api/commerce", "/api/commerce/void",
                           "/api/builder/save", "/api/builder/build", "/api/builder/apply-improvements"):

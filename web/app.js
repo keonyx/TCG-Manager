@@ -255,15 +255,16 @@ function render() {
   renderActivity();
   renderCommerce();
   renderBuilderSaved();
+  renderSimulationChoices();
   $("sync-button").disabled = state.job.status === "running";
   $("sync-button").textContent = state.job.status === "running" ? "↻ Sincronizando…" : "↻ Sincronizar";
 }
 
 function setPage(next) {
   page = next;
-  ["collection","folders","decks","activity","commerce","builder"].forEach(name => $(name + "-page").hidden = name !== page);
+  ["collection","folders","decks","activity","commerce","builder","simulator"].forEach(name => $(name + "-page").hidden = name !== page);
   document.querySelectorAll("[data-page]").forEach(button => button.classList.toggle("active",button.dataset.page === page));
-  $("breadcrumb").textContent = {collection:"Colección",folders:"Carpetas",decks:"Mis decks",activity:"Actividad",commerce:"Ventas e intercambios",builder:"Deck Builder"}[page];
+  $("breadcrumb").textContent = {collection:"Colección",folders:"Carpetas",decks:"Mis decks",activity:"Actividad",commerce:"Ventas e intercambios",builder:"Deck Builder",simulator:"Simulador"}[page];
 }
 
 function setGame(game) {
@@ -532,6 +533,92 @@ function postJson(path, data) {
   return api(path,{method:"POST",headers:{"Content-Type":"application/json","X-TCG-Token":state.token},
     body:JSON.stringify(data)});
 }
+
+let simulationMode = "solo", simulationResult = null, simulationBusy = false;
+
+function renderSimulationChoices() {
+  const available = state.lists.filter(list => list.kind === "Deck" && builderFormats[list.game]?.some(([format]) => format === list.format));
+  const selected = $("simulation-deck").value, previousOpponent = $("simulation-opponent").value;
+  const option = list => `<option value="${esc(list.key)}">${esc(list.name)} · ${gameName(list.game)} · ${esc(formatName(list.format))}</option>`;
+  $("simulation-deck").innerHTML = available.length ? available.map(option).join("") : '<option value="">Sin decks compatibles</option>';
+  if (available.some(deck => deck.key === selected)) $("simulation-deck").value = selected;
+  const current = available.find(deck => deck.key === $("simulation-deck").value);
+  const opponents = available.filter(deck => deck.key !== current?.key && deck.game === current?.game && deck.format === current?.format);
+  $("simulation-opponent").innerHTML = opponents.length ? opponents.map(option).join("") : '<option value="">Sin rival del mismo formato</option>';
+  if (opponents.some(deck => deck.key === previousOpponent)) $("simulation-opponent").value = previousOpponent;
+  $("simulation-opponent-field").hidden = simulationMode !== "duel";
+  $("simulation-opponent").required = simulationMode === "duel";
+  $("simulation-resources-field").hidden = current?.game !== "gun";
+  $("simulation-run").disabled = simulationBusy || !current || simulationMode === "duel" && !opponents.length;
+  const chosen = [current, ...(simulationMode === "duel" ? [opponents.find(deck => deck.key === $("simulation-opponent").value)] : [])].filter(Boolean);
+  $("simulation-validation").innerHTML = chosen.map(deck => `<div>${esc(deck.name)} ${validationBadge(state.validations?.[deck.key])}</div>`).join("");
+}
+
+function resetSimulation() {
+  simulationResult = null;
+  $("simulation-result").hidden = true;
+  $("simulation-error").textContent = "";
+}
+
+function setSimulationMode(mode) {
+  simulationMode = mode;
+  document.querySelectorAll("[data-simulation-mode]").forEach(button => button.classList.toggle("active", button.dataset.simulationMode === mode));
+  resetSimulation();
+  renderSimulationChoices();
+}
+
+const simValue = value => value == null ? "—" : fmt.format(value);
+
+function renderSimulationResult(report) {
+  const results = report.results, magic = report.game === "mtg";
+  $("simulation-result").hidden = false;
+  $("simulation-summary").textContent = `${fmt.format(report.games)} ${report.mode === "compare" ? "partidas por variante" : "partidas"} · Hasta ${report.turn_limit} turnos · Semilla ${report.seed} · Modelo ${report.model}`;
+  const outcomes = report.outcomes;
+  $("simulation-outcomes").hidden = !outcomes;
+  if (outcomes) {
+    const categories = [[results[0].name, outcomes.first_deck], [results[1].name, outcomes.second_deck], ["Sin vencedor al límite", outcomes.unfinished]];
+    $("simulation-outcomes").innerHTML = `<h3>Desenlace en el modelo de combate</h3><div class="simulation-outcomes">${categories.map(([name, count]) => `<div><strong>${esc(name)}</strong><div><progress max="${report.games}" value="${count}" aria-label="${esc(name)}"></progress><span>${fmt.format(count)} · ${fmt.format(100 * count / report.games)} %</span></div></div>`).join("")}</div>`;
+  }
+  $("simulation-cards").innerHTML = results.map(result => {
+    const metrics = [["Manos iniciales favorables", `${simValue(result.opening_keep_pct)} %`], ["Desarrollo hasta turno 3", `${simValue(result.play_by_turn_3_pct)} %`], ["Primer desarrollo (turno medio)", simValue(result.average_first_play)], ["Permanentes / cartas jugadas", simValue(result.average_played)], ["Ataque acumulado medio", simValue(result.average_attack)], [magic ? "Tierras perdidas (descensos)" : "Recursos virtuales", simValue(magic ? result.average_missed_lands : result.virtual_resources)]];
+    if (magic && result.profile.commander) metrics.push(["Comandante lanzado", `${simValue(result.commander_pct)} %`]);
+    return `<article class="simulation-card"><div class="validation-heading"><h3>${esc(result.name)}</h3>${validationBadge(result.validation)}</div><p class="muted">${result.profile.main} cartas principales · ${result.unsupported_copies} copias sin jugada completa modelada · ${result.unidentified} sin ficha</p><dl>${metrics.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${result.virtual_resources ? `<p class="validation-warnings">Se asumieron ${result.virtual_resources} recursos virtuales.</p>` : ""}${result.validation.errors.length ? `<details><summary>Infracciones de construcción</summary><ul class="validation-errors">${result.validation.errors.map(error => `<li>${esc(error)}</li>`).join("")}</ul></details>` : ""}</article>`;
+  }).join("");
+  const maxPower = Math.max(1, ...results.flatMap(result => result.turns.map(row => row.power || 0)));
+  $("simulation-curve").innerHTML = `<section class="simulation-chart"><h3>Potencia media en mesa por turno</h3><p class="muted">${magic ? "Fuerza de criaturas" : "AP de unidades y pilotos"} al terminar cada turno propio.</p><div class="simulation-legend">${results.map((r, i) => `<span class="simulation-series-${i}">${esc(r.name)}</span>`).join("")}</div>${Array.from({length: report.turn_limit}, (_, i) => `<div class="simulation-chart-row"><span>T${i + 1}</span><div>${results.map((r, series) => `<div class="simulation-series-${series}"><progress max="${maxPower}" value="${r.turns[i].power || 0}" aria-label="${esc(r.name)} turno ${i + 1}"></progress><small>${simValue(r.turns[i].power)}</small></div>`).join("")}</div></div>`).join("")}</section><div class="table-wrap"><table><thead><tr><th>Deck</th><th>Turno</th><th>Muestras</th><th>Recursos</th><th>Gastados</th><th>Jugadas</th><th>Cartas en mano</th><th>${magic ? "Criaturas" : "Unidades"}</th><th>${magic ? "Ataque" : "Vínculos"}</th><th>${magic ? "Vida" : "Escudos"}</th></tr></thead><tbody>${results.flatMap(r => r.turns.map(row => `<tr><td>${esc(r.name)}</td><td>${row.turn}</td><td>${fmt.format(row.samples)}</td><td>${simValue(row.resources)}</td><td>${simValue(row.spent)}</td><td>${simValue(row.played)}</td><td>${simValue(row.hand)}</td><td>${simValue(row.board)}</td><td>${simValue(magic ? row.attack : row.linked)}</td><td>${simValue(row.defense)}</td></tr>`)).join("")}</tbody></table></div>`;
+  const comparisons = report.changes.length ? `<details><summary>${report.changes.length} propuestas locales simuladas</summary><ul class="builder-notes">${report.changes.map(c => `<li>${c.remove ? `−${c.remove.quantity} ${esc(c.remove.name)}` : "—"} → ${c.add ? `+${c.add.quantity} ${esc(c.add.name)}` : "—"}</li>`).join("")}</ul></details>` : "";
+  $("simulation-details").innerHTML = `${comparisons}${results.map(r => `<details><summary>Ver partida de ejemplo · ${esc(r.name)}</summary><p>Mano inicial (${r.example.first ? "primero" : "segundo"}, ${r.example.mulligans} mulligan): ${esc(r.example.opening.join(" · "))}</p><ol class="builder-notes">${r.example.trace.map(row => `<li><strong>Turno ${row.turn}</strong> · ${row.resources} recursos · ${row.hand} cartas en mano${row.events.length ? `<ul>${row.events.map(event => `<li>${esc(event)}</li>`).join("")}</ul>` : " · Sin jugadas modeladas"}</li>`).join("")}</ol></details>`).join("")}`;
+  $("simulation-notes").innerHTML = `<h3>Alcance del modelo</h3><ul class="builder-notes">${report.notes.map(note => `<li>${esc(note)}</li>`).join("")}</ul>`;
+}
+
+document.querySelectorAll("[data-simulation-mode]").forEach(button => button.addEventListener("click", () => setSimulationMode(button.dataset.simulationMode)));
+$("simulation-deck").addEventListener("change", () => {resetSimulation(); renderSimulationChoices();});
+$("simulation-opponent").addEventListener("change", () => {resetSimulation(); renderSimulationChoices();});
+$("simulate-selected-deck").addEventListener("click", () => {
+  setSimulationMode("solo"); $("simulation-deck").value = selectedDeck; renderSimulationChoices(); setPage("simulator");
+});
+$("simulation-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (simulationBusy) return;
+  resetSimulation(); simulationBusy = true;
+  const inputs = {deck_key: $("simulation-deck").value, opponent_key: $("simulation-opponent").value,
+    mode: simulationMode, games: Number($("simulation-games").value), turns: Number($("simulation-turns").value),
+    seed: Number($("simulation-seed").value), position: $("simulation-position").value,
+    mulligan: $("simulation-mulligan").checked, virtual_resources: $("simulation-resources").checked};
+  const controls = document.querySelectorAll("#simulation-form select, #simulation-form input, [data-simulation-mode]");
+  controls.forEach(control => control.disabled = true); $("simulation-run").disabled = true;
+  $("simulation-progress").textContent = "Barajando y simulando partidas…";
+  try {
+    simulationResult = await postJson("/api/simulator/run", inputs);
+    renderSimulationResult(simulationResult);
+  } catch (error) { $("simulation-error").textContent = error.message; }
+  finally { simulationBusy = false; controls.forEach(control => control.disabled = false); $("simulation-progress").textContent = ""; renderSimulationChoices(); }
+});
+$("simulation-export").addEventListener("click", () => {
+  if (!simulationResult) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(simulationResult, null, 2)], {type: "application/json"}));
+  const a = document.createElement("a"); a.href = url; a.download = `simulacion-${simulationResult.seed}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 
 const formats = {
   mtg:[["mtg_commander","Commander"],["mtg_standard","Standard"],["mtg_modern","Modern"],

@@ -1,4 +1,4 @@
-# TCG Manager v0.5.0
+# TCG Manager v0.6.0-dev
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
@@ -61,6 +61,20 @@ En **Deck Builder** selecciona Magic o Gundam, el formato y uno de estos modos.
 - El diagnóstico compara las reglas actuales y la proyección con todas las propuestas. Prioriza cartas prohibidas, duplicadas o fuera de color, exceso o falta de cartas y recursos. Después propone sustituciones por curva, tierras, aceleración, robo, interacción o composición y vínculos de Gundam. Conserva comandantes y protege sinergias recíprocas reconocidas de ganar y perder vida. La estrategia automática se infiere de la composición; sus objetivos son orientativos y pueden ajustarse con temática y estrategia explícitas.
 - Las propuestas identifican qué carta retirar, qué incorporar, el motivo, su enlace y si es posible aplicar el cambio con las copias libres. Las correcciones disponibles de reglas y estructura aparecen seleccionadas inicialmente; puedes ajustar la selección, indicar la carpeta de retorno y aplicar los cambios. Antes de mover las cartas, el sistema verifica nuevamente el deck y el stock y revierte la operación si aparece una infracción nueva. Las propuestas con copias pendientes de conseguir o liberar quedan disponibles para consultar y copiar.
 
+### Simulador de partidas (experimental)
+
+Abre **Simulador** o utiliza **Mis decks > Simular deck**. Selecciona un deck físico y uno de los tres modos de evaluación.
+
+- **Entrenamiento** baraja el deck y simula su desarrollo sin rival. Mide manos iniciales favorables, primeras jugadas, uso de recursos, permanentes y presión de ataque.
+- **Duelo simulado** enfrenta dos decks del mismo juego y formato. Las decisiones automáticas de desarrollo y combate generan resultados dentro del modelo simplificado, con victorias del primer o segundo deck y partidas sin vencedor al límite de turnos.
+- **Comparar mejoras** ejecuta el entrenamiento de la composición actual y de la proyección del Deck Builder con cartas libres locales. Se usan la misma semilla y configuración de partidas para comparar ambos resultados.
+
+Configura de 1 a 2.000 partidas mediante la API (50 a 2.000 en la interfaz), entre 3 y 12 turnos, posición inicial y mulligan automático opcional. Repite la prueba con la misma semilla para reproducir los resultados. Puedes consultar la evolución por turno, una partida de ejemplo con la mano inicial y las jugadas, y exportar el informe JSON.
+
+El modelo Magic empieza con siete cartas, contempla costes genéricos, de colores e híbridos de dos colores, tierras, producción de maná sencilla, permanentes y combate de criaturas con un bloqueo por atacante. Commander se evalúa en un escenario de dos jugadores. Gundam empieza con cinco cartas, seis escudos, la base EX y el recurso EX del segundo jugador; calcula nivel, coste, unidades, pilotos, vínculos y combate básico. Si faltan recursos verificados, la opción de recursos virtuales permite explorar el deck sin registrar copias físicas. Las reglas de preparación y los recursos se basan en las guías oficiales de [Magic](https://magic.wizards.com/en/how-to-play) y [Gundam](https://www.gundam-gcg.com/en/welcome/playguide.php).
+
+Los porcentajes representan el comportamiento bajo estas simplificaciones. Los efectos completos de las cartas, las interacciones, el daño de comandante, las habilidades como Burst y los sideboards siguen pendientes de modelado. El informe indica las infracciones de construcción, las fichas desconocidas y los recursos virtuales. El simulador consulta una instantánea de la base y no cambia las cantidades ni la composición física.
+
 ### Línea de comandos
 
 ```powershell
@@ -115,4 +129,5 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 - **0.3.0:** interfaz gráfica local, organización por carpetas, agrupación de cartas, edición y validación de decks.
 - **0.4.0:** ventas e intercambios, historial comercial y conciliación del inventario.
 - **0.5.0:** Deck Builder inteligente, planes persistentes y optimización de decks existentes con cartas locales y opciones de catálogo externas.
+- **0.6.0-dev:** simulador de entrenamiento, duelos simplificados y evaluación comparativa de mejoras locales.
 
