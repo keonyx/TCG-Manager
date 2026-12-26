@@ -18,6 +18,7 @@ import webbrowser
 import catalog
 import commerce
 import deck_builder
+import deck_optimizer
 import deck_validation
 import organizer
 import tcg
@@ -207,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/sync":
                 app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
                 self.send_json(202, {"status": "running"})
-            elif path in ("/api/builder/recommend", "/api/builder/analyse", "/api/builder/load"):
+            elif path in ("/api/builder/recommend", "/api/builder/analyse", "/api/builder/load", "/api/builder/improve"):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 250000:
                     raise ValueError("Solicitud de Deck Builder inválida.")
@@ -216,10 +217,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Solicitud de Deck Builder inválida.")
                 operation = {"/api/builder/recommend":deck_builder.recommend,
                              "/api/builder/analyse":deck_builder.published,
-                             "/api/builder/load":deck_builder.load_plan}[path]
+                             "/api/builder/load":deck_builder.load_plan,
+                             "/api/builder/improve":deck_optimizer.improve}[path]
                 self.send_json(200, app.builder_query(operation, data))
             elif path in ("/api/lists", "/api/move", "/api/resolve", "/api/commerce", "/api/commerce/void",
-                          "/api/builder/save", "/api/builder/build"):
+                          "/api/builder/save", "/api/builder/build", "/api/builder/apply-improvements"):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 100000:
                     raise ValueError("Solicitud de organización inválida.")
@@ -232,7 +234,8 @@ class Handler(BaseHTTPRequestHandler):
                               "/api/commerce": commerce.register,
                               "/api/commerce/void": commerce.void,
                               "/api/builder/save":deck_builder.save_plan,
-                              "/api/builder/build":lambda db, data:deck_builder.build_plan(db, data, app.db_path.parent / "cache")}
+                              "/api/builder/build":lambda db, data:deck_builder.build_plan(db, data, app.db_path.parent / "cache"),
+                              "/api/builder/apply-improvements":deck_optimizer.apply_improvements}
                 self.send_json(200, app.organize(operations[path], data))
             else:
                 self.send_json(404, {"error": "Ruta no encontrada."})

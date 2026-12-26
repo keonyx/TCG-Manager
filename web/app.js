@@ -297,7 +297,7 @@ async function reload() {
   if (state.conflicts.length) notice(`${state.conflicts.length} asignaciones requieren revisión. Consulta Actividad.`,true);
 }
 
-let builderMode = "local", builderReport = null, builderBusy = false;
+let builderMode = "local", builderReport = null, builderBusy = false, optimizerReport = null, optimizerRenderedReport = null;
 
 const builderFormats = {mtg:[["mtg_commander","Commander"],["mtg_standard","Standard"],["mtg_modern","Modern"],["mtg_pioneer","Pioneer"],["mtg_pauper","Pauper"]],
   gun:[["gun_standard","Standard"],["gun_bo3","Best of Three"]]};
@@ -307,7 +307,7 @@ const builderFormat = () => $("builder-format").value;
 
 function updateBuilderCommander() {
   const commander=builderGame()==="mtg" && builderFormat()==="mtg_commander";
-  $("builder-commander-field").hidden=!commander;
+  $("builder-commander-field").hidden=!commander||builderMode==="improve";
   $("builder-commander").placeholder=builderMode==="local"?"Automático o nombre exacto":"Nombre si la lista no trae Commander";
   $("builder-commander-help").textContent=builderMode==="local"?"Deja vacío para una recomendación automática.":"Si la lista no tiene sección Commander, escribe el nombre exacto del comandante. Separa dos nombres con |.";
   const eligible=state.rows.filter(row=>row.game==="mtg" && row.status!=="deck" && row.catalog_status==="matched" && (/Legendary.*Creature|Legendary.*Vehicle|Legendary.*Spacecraft/.test(row.card_type||"") || (row.rules_text||"").toLowerCase().includes("can be your commander")));
@@ -326,12 +326,16 @@ function updateBuilderGame() {
 
 function setBuilderMode(mode) {
   builderMode=mode;
-  const local=mode==="local";
+  const local=mode==="local", improve=mode==="improve";
   document.querySelectorAll("[data-builder-mode]").forEach(button=>button.classList.toggle("active",button.dataset.builderMode===mode));
   ["builder-strategy-field","builder-theme-field","builder-color-field"].forEach(id=>$(id).hidden=!local);
-  $("builder-published-field").hidden=local;
-  $("builder-run").textContent=local?"Generar recomendación":"Analizar deck publicado";
+  $("builder-create-fields").hidden=improve;
+  $("optimizer-fields").hidden=!improve;
+  $("builder-published-field").hidden=mode!=="published";
+  document.querySelector(".builder-saved").hidden=improve;
+  $("builder-run").textContent=improve?"Diagnosticar y recomendar mejoras":local?"Generar recomendación":"Analizar deck publicado";
   updateBuilderCommander();
+  renderBuilderReport(); renderOptimizer();
 }
 
 function renderBuilderSaved() {
@@ -341,10 +345,14 @@ function renderBuilderSaved() {
   if(plans.some(plan=>String(plan.id)===previous)) $("builder-saved").value=previous;
   $("builder-load").disabled=!plans.length||builderBusy;
   updateBuilderCommander();
+  const optimizerPrevious=$("optimizer-deck").value;
+  const supported=state.lists.filter(list=>list.kind==="Deck"&&builderFormats[list.game]?.some(([fmt])=>fmt===list.format));
+  $("optimizer-deck").innerHTML=supported.length?supported.map(deck=>`<option value="${esc(deck.key)}">${esc(deck.name)} · ${gameName(deck.game)} · ${esc(formatName(deck.format))}</option>`).join(""):'<option value="">No hay decks de formatos reglamentados</option>';
+  if(supported.some(deck=>deck.key===optimizerPrevious)) $("optimizer-deck").value=optimizerPrevious;
 }
 
 function renderBuilderReport() {
-  if(!builderReport) { $("builder-result").hidden=true; return; }
+  if(!builderReport||builderMode==="improve") { $("builder-result").hidden=true; return; }
   const report=builderReport, totals=report.totals, validation=report.validation;
   $("builder-result").hidden=false;
   $("builder-result-title").textContent=report.name|| (report.source==="local"?"Recomendación local":"Deck publicado");
@@ -382,13 +390,83 @@ function renderBuilderRows() {
 async function runBuilder(callback) {
   if(builderBusy) return;
   builderBusy=true;
-  $("builder-run").disabled=$("builder-load").disabled=$("builder-save").disabled=$("builder-build").disabled=true;
+  $("builder-run").disabled=$("builder-load").disabled=$("builder-save").disabled=$("builder-build").disabled=$("optimizer-apply").disabled=true;
   $("builder-progress").textContent="Analizando inventario y reglas…";
-  $("builder-error").textContent=$("builder-action-error").textContent="";
+  $("builder-error").textContent=$("builder-action-error").textContent=$("optimizer-action-error").textContent="";
   try { await callback(); }
-  catch(error) { $("builder-error").textContent=error.message; $("builder-action-error").textContent=error.message; }
-  finally { builderBusy=false; $("builder-run").disabled=false; $("builder-progress").textContent=""; renderBuilderSaved(); renderBuilderReport(); }
+  catch(error) { $("builder-error").textContent=error.message; $("builder-action-error").textContent=error.message; $("optimizer-action-error").textContent=error.message; }
+  finally { builderBusy=false; $("builder-run").disabled=false; $("builder-progress").textContent=""; renderBuilderSaved(); renderBuilderReport(); renderOptimizer(); }
 }
+
+const optimizerInputs=()=>({deck_key:$("optimizer-deck").value,mode:$("optimizer-mode").value,strategy:$("optimizer-strategy").value,theme:$("optimizer-theme").value,limit:Number($("optimizer-limit").value)});
+const strategyLabel=strategy=>({balanced:"Equilibrado",aggressive:"Agresivo",control:"Control"}[strategy]||strategy);
+function renderOptimizer() {
+  if(!optimizerReport||builderMode!=="improve") { $("optimizer-result").hidden=true; return; }
+  const report=optimizerReport, before=report.before, after=report.after;
+  const selected=optimizerRenderedReport===report ? new Set([...$("optimizer-changes").querySelectorAll("[data-optimizer-change]:checked")].map(input=>Number(input.dataset.optimizerChange))) : null;
+  $("optimizer-result").hidden=false;
+  $("optimizer-title").textContent=report.name;
+  $("optimizer-summary").textContent=`${gameName(report.game)} · ${formatName(report.format)} · Estrategia ${strategyLabel(report.strategy)} · ${report.colors.map(color=>builderColorNames[color]||color).join(" / ")||"Colores por revisar"}`;
+  $("optimizer-tag").innerHTML=validationBadge(report.validation_before);
+  const applicable=report.changes.filter(change=>change.applicable).length;
+  $("optimizer-metrics").innerHTML=[metric("Propuestas", "✦",report.changes.length,"Reglas, estructura y estrategia"),metric("Aplicables", "✓",applicable,"Con las cartas libres"),metric("Copias por liberar", "↔",report.external_copies-report.missing_physical,"En otros decks o sin copias libres"),metric("Cartas por conseguir", "＋",report.missing_physical,"Para las mejoras proyectadas")].join("");
+  const validationBox=(heading,validation)=>`<div class="validation-panel builder-validation"><div class="validation-heading"><h3>${heading}</h3>${validationBadge(validation)}</div>${validation.errors.length?`<ul class="validation-errors">${validation.errors.map(item=>`<li>${esc(item)}</li>`).join("")}</ul>`:""}${validation.warnings.length?`<ul class="validation-warnings">${validation.warnings.map(item=>`<li>${esc(item)}</li>`).join("")}</ul>`:""}${validation.status==="valid"?'<p>Comprobaciones de construcción superadas.</p>':""}</div>`;
+  $("optimizer-diagnosis").innerHTML=validationBox("Deck actual",report.validation_before)+validationBox("Proyección con todas las mejoras",report.validation_after);
+  const values=[["Deck principal",before.main,after.main,report.goal.main], [report.game==="mtg"?"Comandantes":"Recursos",report.game==="mtg"?before.commander:before.resource,report.game==="mtg"?after.commander:after.resource,report.game==="mtg"?"1–2":10], ["Sideboard",before.side,after.side,report.goal.side]];
+  Object.entries(report.goal.roles).forEach(([role,target])=>values.push([role,before.roles[role]||0,after.roles[role]||0,target]));
+  values.push([report.game==="mtg"?"Valor de maná medio":"Nivel medio",before.average??"—",after.average??"—","—"]);
+  if(report.game==="gun") values.push(["Unidades con piloto compatible",before.linked_units,after.linked_units,"—"]);
+  const curve=Array.from({length:8},(_,index)=>({label:index===7?"7+":String(index),before:before.curve[index]||0,after:after.curve[index]||0}));
+  $("optimizer-profile").innerHTML=`<div class="optimizer-profile-grid"><div class="table-scroll"><table><thead><tr><th>Composición</th><th>Actual</th><th>Proyectada</th><th>Objetivo orientativo</th></tr></thead><tbody>${values.map(([name,a,b,goal])=>`<tr><td>${esc(name)}</td><td>${esc(a)}</td><td>${esc(b)}</td><td>${esc(goal)}</td></tr>`).join("")}</tbody></table></div><div class="optimizer-curve"><h3>${report.game==="mtg"?"Curva de maná":"Curva de niveles"}</h3><small class="muted">Actual / proyectada</small>${curve.map(item=>`<div class="curve-row"><span>${item.label}</span><strong>${item.before}</strong><span class="curve-bar"><progress max="${Math.max(1,...curve.flatMap(row=>[row.before,row.after]))}" value="${item.before}"></progress><progress max="${Math.max(1,...curve.flatMap(row=>[row.before,row.after]))}" value="${item.after}"></progress></span><strong>${item.after}</strong></div>`).join("")}</div></div>`;
+  const source={local:"Colección local",catalog:"Catálogo en línea o caché vigente",cached:"Catálogo guardado",unavailable:"Búsqueda externa no disponible"}[report.source_status]||report.source_status;
+  $("optimizer-notes").innerHTML=`<p class="muted">Fuente de candidatos: ${esc(source)}${report.source_date?` · ${esc(dateLabel(report.source_date))}`:""}. Los objetivos estratégicos son orientativos.</p>${report.related.length?`<p class="muted">Sinergias evaluadas: ${esc(report.related.join(" · "))}</p>`:""}${report.notes.length?`<ul class="builder-notes">${report.notes.map(note=>`<li>${esc(note)}</li>`).join("")}</ul>`:""}`;
+  const folders=state.lists.filter(list=>list.kind==="Folder"&&list.game===report.game);
+  const previous=$("optimizer-return").value;
+  $("optimizer-return").innerHTML='<option value="">Seleccionar carpeta…</option>'+folders.map(folder=>`<option value="${esc(folder.key)}">${esc(folder.name)}</option>`).join("");
+  if(folders.some(folder=>folder.key===previous)) $("optimizer-return").value=previous;
+  $("optimizer-copy-missing").disabled=!report.missing_physical;
+  $("optimizer-changes").innerHTML=report.changes.length?`<div class="table-scroll"><table><thead><tr><th>Aplicar</th><th>Retirar</th><th>Incorporar</th><th>Motivo</th><th>Disponibilidad</th></tr></thead><tbody>${report.changes.map(change=>{
+    const out=change.remove,add=change.add;
+    const checkbox=change.applicable?(selected?selected.has(change.id):change.category!=="Estrategia")?"checked":"":"disabled";
+    return `<tr><td><input type="checkbox" class="optimizer-check" data-optimizer-change="${change.id}" ${checkbox} aria-label="Seleccionar propuesta ${change.id}"></td><td>${out?`<strong class="card-name">−${out.quantity} ${esc(out.name)}</strong><small class="card-subtitle">${esc(out.set_code)} ${esc(out.collector_number)} · ${esc(out.board)}</small>`:"—"}</td><td>${add?`<strong class="card-name">＋${add.quantity} ${esc(add.name)}</strong><small class="card-subtitle">${esc([add.number,add.type,add.board].filter(Boolean).join(" · "))}</small><a href="${esc(safeUrl(add.link))}" target="_blank" rel="noreferrer">Consultar carta ↗</a>`:"—"}</td><td><span class="badge ${change.category==="Reglas"?"warning":""}">${esc(change.category)}</span><p>${esc(change.reason)}</p></td><td>${change.applicable?'<span class="badge available">Disponible</span>':`<span class="badge warning">${add.missing} por liberar/conseguir</span>${add.occupied?`<small>${add.occupied} en otros decks</small>`:""}${add.missing_physical?`<small>${add.missing_physical} faltan físicamente</small>`:""}`}</td></tr>`;
+  }).join("")}</tbody></table></div>`:'<div class="empty">No se encontraron cambios con los criterios seleccionados.</div>';
+  optimizerRenderedReport=report;
+  updateOptimizerApply();
+}
+
+function updateOptimizerApply() {
+  const count=$("optimizer-changes").querySelectorAll("[data-optimizer-change]:checked").length;
+  $("optimizer-apply").disabled=!count||builderBusy;
+  $("optimizer-apply").textContent=`Aplicar ${count} seleccionadas`;
+}
+
+$("optimizer-changes").addEventListener("change",updateOptimizerApply);
+["optimizer-deck","optimizer-mode","optimizer-strategy","optimizer-theme","optimizer-limit"].forEach(id=>$(id).addEventListener("change",()=>{optimizerReport=null;renderOptimizer();}));
+$("optimizer-apply").addEventListener("click",()=>runBuilder(async()=>{
+  const ids=new Set([...$("optimizer-changes").querySelectorAll("[data-optimizer-change]:checked")].map(input=>Number(input.dataset.optimizerChange)));
+  const changes=optimizerReport.changes.filter(change=>ids.has(change.id));
+  if(changes.some(change=>change.remove)&&!$("optimizer-return").value) throw new Error("Selecciona una carpeta de destino para las cartas retiradas.");
+  const response=await postJson("/api/builder/apply-improvements",{deck_key:optimizerReport.deck_key,fingerprint:optimizerReport.fingerprint,changes,return_to:$("optimizer-return").value});
+  selectedDeck=response.deck_key;
+  optimizerReport=null;
+  await reload();
+  notice(`${response.removed} cartas retiradas y ${response.added} incorporadas. El deck se ha actualizado; vuelve a diagnosticarlo para revisar el resultado.`);
+}));
+
+function optimizerText(missing) {
+  const grouped=new Map();
+  const lines=missing?optimizerReport.changes.filter(change=>change.add?.missing_physical).map(change=>({name:change.add.name,number:change.add.number,board:change.add.board,quantity:change.add.missing_physical})):optimizerReport.lines;
+  for(const line of lines) {
+    const name=`${optimizerReport.game==="gun"&&line.number?line.number+" ":""}${line.name}`;
+    if(!grouped.has(line.board)) grouped.set(line.board,new Map());
+    const group=grouped.get(line.board); group.set(name,(group.get(name)||0)+line.quantity);
+  }
+  return [...grouped].map(([board,group])=>`${board}\n${[...group].map(([name,quantity])=>`${quantity} ${name}`).join("\n")}`).join("\n\n");
+}
+[["optimizer-copy-list",false],["optimizer-copy-missing",true]].forEach(([id,missing])=>$(id).addEventListener("click",async()=>{
+  try { const text=optimizerText(missing); if(!text) throw new Error("No hay cartas físicas faltantes."); await navigator.clipboard.writeText(text);notice(missing?"Lista de cartas por conseguir copiada.":"Deck proyectado copiado."); }
+  catch(error) { $("optimizer-action-error").textContent=error.message; }
+}));
 
 $("builder-game").addEventListener("change",updateBuilderGame);
 $("builder-format").addEventListener("change",updateBuilderCommander);
@@ -397,6 +475,10 @@ $("builder-source-url").addEventListener("input",()=>{
   const url=safeUrl($("builder-source-url").value); $("builder-open-source").hidden=!url; if(url) $("builder-open-source").href=url;
 });
 $("builder-run").addEventListener("click",()=>runBuilder(async()=>{
+  if(builderMode==="improve") {
+    optimizerReport=await postJson("/api/builder/improve",optimizerInputs());
+    return;
+  }
   const base={game:builderGame(),format:builderFormat(),commander:$("builder-commander-field").hidden?"":$("builder-commander").value};
   const local=builderMode==="local";
   builderReport=await postJson(local?"/api/builder/recommend":"/api/builder/analyse",local?{...base,strategy:$("builder-strategy").value,theme:$("builder-theme").value,colors:[...$("builder-colors").querySelectorAll(":checked")].map(input=>input.value)}:{...base,text:$("builder-deck-text").value,source_url:$("builder-source-url").value});
@@ -555,6 +637,11 @@ function refreshMoveBoard() {
 }
 
 $("add-deck-cards").addEventListener("click",()=>openMove({target:selectedDeck}));
+$("optimize-selected-deck").addEventListener("click",()=>{
+  setPage("builder");setBuilderMode("improve");
+  if([...$("optimizer-deck").options].some(option=>option.value===selectedDeck)) $("optimizer-deck").value=selectedDeck;
+  optimizerReport=null;renderOptimizer();
+});
 $("add-folder-cards").addEventListener("click",()=>openMove({target:selectedFolder}));
 $("move-search").addEventListener("input",refreshMoveSources);
 $("move-source").addEventListener("change",refreshMoveTargets);

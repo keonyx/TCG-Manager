@@ -5,6 +5,7 @@
 - Motor de recomendación local para Magic y Gundam, guiado por formato, cartas libres, colores, estrategia, curva, temática y restricciones de construcción.
 - Análisis de listas de decks publicados por texto, descarga de exportaciones públicas de MTGGoldfish, comparación por identidad y consulta de fichas faltantes en los catálogos existentes.
 - Planes de deck persistentes con validación, faltantes físicos, copias ocupadas, salida de listas y asignación transaccional de cartas a decks locales.
+- Diagnóstico de decks existentes, propuestas incrementales por reglas, composición, curva y sinergias, búsqueda de candidatos locales y en Scryfall/Deckodex, proyección antes/después y aplicación selectiva de mejoras con copias libres.
 
 ## 0.4.0 — 2026-12-25
 

@@ -55,6 +55,12 @@ En **Deck Builder** selecciona Magic o Gundam, el formato y uno de estos modos.
 - La comparación distingue copias ya asignadas al deck objetivo, copias libres, copias ocupadas en otros decks y faltantes físicos. Las fichas de cartas ausentes se consultan en los catálogos locales sincronizados cuando están disponibles. Cada fila incluye un enlace de consulta. Copia la decklist o la lista de faltantes desde sus respectivos botones.
 - Guarda un plan con un nombre propio y vuelve a abrirlo para recalcular las existencias. **Construir con copias libres** crea un deck físico y asigna las copias disponibles, conservando las necesidades pendientes en el plan. Abrirlo después de conseguir cartas y asignar copias adicionales respeta las asignaciones existentes. Los objetivos se validan con el motor de reglas del formato y la disponibilidad se informa por separado.
 
+### Mejorar un deck existente
+
+- Desde **Mis decks > Mejorar deck** o el tercer modo de **Deck Builder**, selecciona un deck y el origen de mejoras. **Solo cartas libres de mi colección** busca en tu inventario verificado. **Colección y búsqueda en Internet** incorpora candidatos de Scryfall y Deckodex, con caché de los catálogos cuando procede y exclusión de cartas reveladas todavía sin publicar.
+- El diagnóstico compara las reglas actuales y la proyección con todas las propuestas. Prioriza cartas prohibidas, duplicadas o fuera de color, exceso o falta de cartas y recursos. Después propone sustituciones por curva, tierras, aceleración, robo, interacción o composición y vínculos de Gundam. Conserva comandantes y protege sinergias recíprocas reconocidas de ganar y perder vida. La estrategia automática se infiere de la composición; sus objetivos son orientativos y pueden ajustarse con temática y estrategia explícitas.
+- Las propuestas identifican qué carta retirar, qué incorporar, el motivo, su enlace y si es posible aplicar el cambio con las copias libres. Las correcciones disponibles de reglas y estructura aparecen seleccionadas inicialmente; puedes ajustar la selección, indicar la carpeta de retorno y aplicar los cambios. Antes de mover las cartas, el sistema verifica nuevamente el deck y el stock y revierte la operación si aparece una infracción nueva. Las propuestas con copias pendientes de conseguir o liberar quedan disponibles para consultar y copiar.
+
 ### Línea de comandos
 
 ```powershell
