@@ -25,7 +25,7 @@ La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servido
 
 - En **Carpetas**, crea una carpeta por juego, edita su nombre y utiliza **Añadir cartas** para clasificar copias libres.
 - En **Mis decks**, crea un deck de Magic o Gundam, elige su formato y añade cartas disponibles. Puedes editar los nombres y formatos de los mazos locales. También puedes modificar la composición de los decks importados de Sorted mediante movimientos.
-- Las vistas de colección, carpetas y decks agrupan las cartas por juego y nombre. **Ver copias** abre el desglose de impresiones, acabados, idiomas, condiciones, ubicaciones, secciones y cantidades. **Mover** cambia la ubicación de una cantidad concreta del registro elegido.
+- Las vistas de colección, carpetas y decks agrupan las copias por impresión exacta: juego, edición, número de coleccionista completo (incluidos sufijos de arte alternativo), acabado e idioma. Cada grupo muestra su precio unitario o rango cuando difiere entre copias. **Ver copias** abre el desglose por condición, ubicación, sección, cantidad y precio. **Mover** cambia la ubicación de una cantidad concreta del registro elegido. La selección comercial identifica la impresión y muestra su precio de referencia de Sorted, respetando la moneda registrada.
 - La interfaz comprueba el stock disponible, el juego y las secciones al mover cartas. El informe de construcción del deck se recalcula después de cada movimiento o sincronización.
 
 ### Validación de decks

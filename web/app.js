@@ -83,33 +83,57 @@ function updateSetFilter() {
 function groupRows(rows) {
   const groups = new Map();
   for (const row of rows) {
-    const key = `${row.game}:${row.card_name.normalize("NFC").toLowerCase()}`;
+    // An exact printing includes the full collector number (including alternate-art suffixes),
+    // edition, finish and language. Only copies of that printing share an inventory row.
+    const key = row.printing_id;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
   return [...groups.values()].map(members => ({members, row:members.find(row=>row.image_url) || members[0],
-    quantity:sum(members), printings:distinct(members), locations:new Set(members.map(row=>row.location_key)).size,
+    quantity:sum(members), locations:new Set(members.map(row=>row.location_key)).size,
     price:Math.max(-1,...members.map(row=>row.review_required ? -1 : row.market_price_minor ?? -1))}));
 }
 
 const groupAttr = group => group.members.length === 1 ? `data-card="${state.rows.indexOf(group.row)}"` :
   `data-group="${group.members.map(row=>state.rows.indexOf(row)).join(",")}"`;
-const groupPrice = group => {
-  const rows = group.members;
-  if (rows.some(row=>row.review_required)) return '<span class="badge warning">Revisar</span>';
-  if (rows.every(row=>row.market_price_minor == null)) return '<span class="muted">Sin precio</span>';
-  const prices = new Set(rows.map(row=>`${row.market_price_minor}:${row.currency}`));
-  return prices.size === 1 ? esc(money(group.row.market_price_minor) + (group.row.currency ? " " + group.row.currency : "")) : '<span class="muted">Ver detalle</span>';
-};
+function priceSummary(rows, explicitCurrency = false) {
+  const prices = new Map();
+  for (const row of rows) {
+    if (row.review_required || row.market_price_minor == null) continue;
+    const currency = row.currency || "";
+    const values = prices.get(currency) || [];
+    values.push(row.market_price_minor);
+    prices.set(currency, values);
+  }
+  const values = [...prices].map(([currency, amounts]) => {
+    const low = Math.min(...amounts), high = Math.max(...amounts);
+    const amount = low === high ? money(low) : `${money(low)}–${money(high)}`;
+    return `${amount}${currency ? " " + currency : explicitCurrency || prices.size > 1 ? " (moneda sin confirmar)" : ""}`;
+  });
+  const review = rows.some(row => row.review_required);
+  const missing = rows.some(row => !row.review_required && row.market_price_minor == null);
+  return {values, review, missing};
+}
+
+function groupPrice(group) {
+  const {values, review, missing} = priceSummary(group.members);
+  return [...values.map(esc), ...(review ? ['<span class="badge warning">Revisar precio</span>'] : []),
+    ...(missing ? ['<span class="muted">Sin precio</span>'] : [])].join("<br>");
+}
+
+function referencePrice(rows) {
+  const {values, review, missing} = priceSummary(rows, true);
+  return [...values, ...(review ? ["Revisar precio"] : []), ...(missing ? ["Sin precio"] : [])].join(" · ");
+}
 const commerceButton = row => row.status === "deck" ? "" : `<button class="move-button commerce-button" data-commerce="${state.rows.indexOf(row)}">Comerciar</button>`;
 
 function table(groups) {
   if (!groups.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
-  return `<div class="table-scroll"><table><thead><tr><th>Carta</th><th>Edición</th><th>Acabado</th><th>Ubicación</th><th>Copias</th><th>Precio unit.</th><th>Acción</th></tr></thead>
-  <tbody>${groups.map(group => { const {row,members} = group; return `<tr ${groupAttr(group)} tabindex="0" aria-label="Abrir ${esc(row.card_name)}">
+  return `<div class="table-scroll"><table><thead><tr><th>Carta</th><th>Código / edición</th><th>Acabado / idioma</th><th>Ubicación</th><th>Copias</th><th>Precio unit.</th><th>Acción</th></tr></thead>
+  <tbody>${groups.map(group => { const {row,members} = group; return `<tr ${groupAttr(group)} tabindex="0" aria-label="Abrir ${esc(row.card_name)} · ${esc(row.set_code)} ${esc(row.collector_number)} · ${esc(row.finish)} · ${esc(row.language)}">
     <td><div class="card-cell">${image(row,"thumb")}<div><div class="card-name">${esc(row.card_name)}</div><div class="card-subtitle">${dot(row.game)} ${gameName(row.game)} · ${esc(row.rarity || "—")}</div></div></div></td>
-    <td>${group.printings > 1 ? `<strong>${group.printings} impresiones</strong>` : `<span class="number">${esc(row.set_code)}</span><br><span class="muted">${esc(row.collector_number)}</span>`}</td>
-    <td>${new Set(members.map(r=>r.finish+"|"+r.condition)).size > 1 ? 'Varios acabados o condiciones' : `${esc(row.finish)}<br><span class="muted">${esc(row.condition)}</span>`}</td>
+    <td><span class="number">${esc(row.collector_number)}</span><br><span class="muted">${esc(row.set_code)}</span></td>
+    <td>${esc(row.finish)} · ${esc(row.language)}<br><span class="muted">${new Set(members.map(r=>r.condition)).size > 1 ? "Varias condiciones" : esc(row.condition)}</span></td>
     <td>${group.locations > 1 ? `<strong>${group.locations} ubicaciones</strong>` : `<span class="badge ${esc(row.status)}">${esc(statusName(row.status))}</span><br><span class="muted">${esc(row.location)}</span>`}</td>
     <td class="number">${fmt.format(group.quantity)}</td><td class="price">${groupPrice(group)}</td>
     <td><div class="group-actions">${members.length > 1 ? `<button class="move-button" ${groupAttr(group)}>Ver copias</button>` : `<button class="move-button" data-move="${state.rows.indexOf(row)}" title="Mover copias de ${esc(row.card_name)}">↔ Mover</button>${commerceButton(row)}`}</div></td>
@@ -120,7 +144,9 @@ function gallery(groups) {
   if (!groups.length) return '<div class="empty">No se encontraron cartas con esos filtros.</div>';
   return `<div class="card-gallery">${groups.map(group => {const row=group.row; return `<button class="gallery-card" ${groupAttr(group)}>
   ${image(row,"gallery-image")}<div class="gallery-card-name">${esc(row.card_name)}</div>
-  <div class="gallery-card-meta"><span>${group.printings > 1 ? `${group.printings} impresiones` : `${esc(row.set_code)} · ${esc(row.finish)}`}</span><strong>×${group.quantity}</strong></div>
+  <div class="gallery-card-meta"><strong class="number">${esc(row.collector_number)}</strong><strong>×${group.quantity}</strong></div>
+  <div class="gallery-card-meta"><span>${esc(row.set_code)} · ${esc(row.finish)} · ${esc(row.language)}</span></div>
+  <div class="gallery-card-meta"><span class="gallery-price">${groupPrice(group)}</span><span>por copia</span></div>
   <div class="gallery-card-meta"><span>${gameName(row.game)}</span><span>${group.locations > 1 ? `${group.locations} ubicaciones` : esc(statusName(row.status))}</span></div></button>`;}).join("")}</div>`;
 }
 
@@ -136,11 +162,12 @@ function renderCollection() {
     && (!search || [row.card_name,row.set_name,row.set_code,row.collector_number,row.location,row.card_type]
       .some(value => String(value ?? "").toLocaleLowerCase().includes(search))));
   const groups = groupRows(rows);
-  const compareName = (a,b) => a.row.card_name.localeCompare(b.row.card_name);
+  const compareName = (a,b) => a.row.card_name.localeCompare(b.row.card_name) || a.row.set_code.localeCompare(b.row.set_code) ||
+    a.row.collector_number.localeCompare(b.row.collector_number,undefined,{numeric:true}) || a.row.finish.localeCompare(b.row.finish) || a.row.language.localeCompare(b.row.language);
   groups.sort(sort === "quantity" ? (a,b) => b.quantity - a.quantity || compareName(a,b)
     : sort === "value" ? (a,b) => b.price - a.price || compareName(a,b)
     : sort === "set" ? (a,b) => a.row.set_code.localeCompare(b.row.set_code) || compareName(a,b) : compareName);
-  $("result-count").textContent = `${counted(groups.length,"carta distinta","cartas distintas")} · ${counted(distinct(rows),"impresión","impresiones")}`;
+  $("result-count").textContent = counted(groups.length,"impresión distinta","impresiones distintas");
   $("result-quantity").textContent = counted(sum(rows),"carta física","cartas físicas");
   $("inventory-description").textContent = state.imports[0] && !state.imports[0].currency ?
     "Precios de Sorted · moneda sin confirmar" : "Cartas, impresiones y ubicaciones registradas.";
@@ -793,7 +820,7 @@ function refreshOutgoing(preselected="") {
   const visible = rows.slice(0,120);
   const selected = rows.find(row=>row.stock_key===previous);
   if (selected && !visible.includes(selected)) visible.unshift(selected);
-  $("out-card").innerHTML = visible.length ? visible.map(row=>`<option value="${esc(row.stock_key)}">${esc(row.card_name)} · ${esc(row.set_code)} ${esc(row.collector_number)} · ${esc(row.finish)} · ${esc(row.condition)} · ${esc(row.location)} · ×${row.quantity}</option>`).join("") : '<option value="">Sin cartas disponibles</option>';
+  $("out-card").innerHTML = visible.length ? visible.map(row=>`<option value="${esc(row.stock_key)}">${esc(row.card_name)} · ${esc(row.collector_number)} · ${esc(row.set_code)} · ${esc(row.finish)} · ${esc(row.language)} · ${esc(row.condition)} · ${esc(row.location)} · ×${row.quantity} · ${esc(referencePrice([row]))}</option>`).join("") : '<option value="">Sin cartas disponibles</option>';
   if (selected) $("out-card").value = previous;
   refreshOutgoingQuantity();
 }
@@ -806,13 +833,14 @@ function refreshOutgoingQuantity() {
   $("out-qty").max = available;
   $("out-qty").value = 1;
   $("add-out").disabled = available <= 0;
+  $("out-reference").textContent = row ? `Referencia Sorted por copia · ${row.collector_number} · ${referencePrice([row])}` : "";
 }
 
 function refreshIncoming() {
   const search = $("in-search").value.trim().toLowerCase(), previous = $("in-card").value;
-  const rows = [...new Map(state.rows.filter(row=>searchMatches(row,search)).map(row=>[row.printing_id,row])).values()].slice(0,120);
-  $("in-card").innerHTML = rows.length ? rows.map(row=>`<option value="${row.printing_id}">${esc(row.card_name)} · ${esc(row.set_code)} ${esc(row.collector_number)} · ${esc(row.finish)} · ${esc(row.language)}</option>`).join("") : '<option value="">Sin coincidencias. Registra una impresión nueva.</option>';
-  if (rows.some(row=>String(row.printing_id)===previous)) $("in-card").value = previous;
+  const groups = groupRows(state.rows.filter(row=>searchMatches(row,search))).slice(0,120);
+  $("in-card").innerHTML = groups.length ? groups.map(({row,members})=>`<option value="${row.printing_id}">${esc(row.card_name)} · ${esc(row.collector_number)} · ${esc(row.set_code)} · ${esc(row.finish)} · ${esc(row.language)} · ${esc(referencePrice(members))}</option>`).join("") : '<option value="">Sin coincidencias. Registra una impresión nueva.</option>';
+  if (groups.some(({row})=>String(row.printing_id)===previous)) $("in-card").value = previous;
   refreshReceiptFolders();
 }
 
@@ -870,7 +898,7 @@ function addDraftLine(direction) {
     if ($("operation-kind").value==="sale" && !(Number(value)>0)) throw new Error("Introduce el precio de venta por copia.");
     const row = state.rows.find(item=>item.stock_key===$("out-card").value);
     if (!row || row.quantity < qty+sum(draft.outgoing.filter(item=>item.stock_key===row.stock_key))) throw new Error("No hay suficientes copias.");
-    draft.outgoing.push({stock_key:row.stock_key, quantity:qty, unit_value:value, label:`${row.card_name} · ${row.set_code} ${row.collector_number} · ${row.location}`});
+    draft.outgoing.push({stock_key:row.stock_key, quantity:qty, unit_value:value, label:`${row.card_name} · ${row.collector_number} · ${row.set_code} · ${row.finish} · ${row.language} · ${row.condition} · ${row.location}`});
   } else {
     let item;
     if ($("in-mode").value === "existing") {
@@ -955,8 +983,9 @@ function groupDetail(indices) {
   const group = groupRows(members)[0], row = group.row;
   $("card-detail").innerHTML = `<div class="detail-layout"><div>${image(row,"detail-image",true)}</div>
     <div class="detail-right"><span class="card-subtitle">${dot(row.game)} ${gameName(row.game)}</span><h2>${esc(row.card_name)}</h2>
-    <p>${counted(group.quantity,"copia","copias")} · ${counted(group.printings,"impresión","impresiones")} · ${counted(group.locations,"ubicación","ubicaciones")}</p>
-    <h3>Impresiones y ubicaciones</h3><div class="group-copies">${members.map(item=>`<article class="group-copy">
+    <p><strong>${esc(row.collector_number)}</strong> · ${esc(row.set_code)} · ${esc(row.finish)} · ${esc(row.language)}</p>
+    <p>${counted(group.quantity,"copia","copias")} · ${counted(group.locations,"ubicación","ubicaciones")}</p>
+    <h3>Copias de esta impresión</h3><div class="group-copies">${members.map(item=>`<article class="group-copy">
       <div><strong>${esc(item.set_code)} ${esc(item.collector_number)} · ×${fmt.format(item.quantity)}</strong>
       <small>${esc(item.finish)} · ${esc(item.language)} · ${esc(item.condition)}</small>
       <small>${esc(item.location)}${item.board ? ` · ${esc(item.board)}` : ""}</small>

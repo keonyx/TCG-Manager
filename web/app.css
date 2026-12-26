@@ -120,6 +120,9 @@ th:first-child, td:first-child { padding-left:22px; } th:last-child, td:last-chi
 .gallery-image { display:block; width:100%; aspect-ratio: 0.715; object-fit:contain; border-radius:6px; background:#27323b; }
 .gallery-card-name { margin-top:10px; color:var(--text); font-weight:650; font-size:12px; min-height:32px; }
 .gallery-card-meta { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; margin-top:6px; gap:5px; }
+.gallery-card-meta .number { overflow-wrap:anywhere; }
+.gallery-price { color:var(--text); font-weight:650; font-variant-numeric:tabular-nums; }
+.commerce-reference { color:var(--accent); font-size:12px; margin:8px 0; overflow-wrap:anywhere; }
 .empty { padding:45px 20px; text-align:center; color:var(--muted); }
 .deck-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(285px,1fr)); gap:15px; margin-bottom:25px; }
 .deck-card { background:var(--panel); border:1px solid var(--line); border-radius:11px; padding:16px; text-align:left; display:flex; gap:16px; align-items:center; }
