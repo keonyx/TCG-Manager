@@ -1,4 +1,4 @@
-# TCG Manager v0.6.0
+# TCG Manager v0.7.0-dev
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
@@ -72,7 +72,7 @@ En **Deck Builder** selecciona Magic o Gundam, el formato y uno de estos modos.
 
 Abre **Simulador** o utiliza **Mis decks > Simular deck**. Selecciona un deck físico y uno de los tres modos de evaluación.
 
-- **Entrenamiento** baraja el deck y simula su desarrollo sin rival. Mide manos iniciales favorables, primeras jugadas, uso de recursos, permanentes y presión de ataque.
+- **Entrenamiento** baraja el deck y simula su desarrollo contra un rival de práctica que no toma turnos. Mide manos iniciales, jugadas, recursos, permanentes, efectos activados y finalización de la partida.
 - **Duelo simulado** enfrenta dos decks del mismo juego y formato. Las decisiones automáticas de desarrollo y combate generan resultados dentro del modelo simplificado, con victorias del primer o segundo deck y partidas sin vencedor al límite de turnos.
 - **Comparar mejoras** ejecuta el entrenamiento de la composición actual y de la proyección del Deck Builder con cartas libres locales. Se usan la misma semilla y configuración de partidas para comparar ambos resultados.
 
@@ -80,7 +80,9 @@ Configura de 1 a 2.000 partidas mediante la API (50 a 2.000 en la interfaz), ent
 
 El modelo Magic empieza con siete cartas, contempla costes genéricos, de colores e híbridos de dos colores, tierras, producción de maná sencilla, permanentes y combate de criaturas con un bloqueo por atacante. Commander se evalúa en un escenario de dos jugadores. Gundam empieza con cinco cartas, seis escudos, la base EX y el recurso EX del segundo jugador; calcula nivel, coste, unidades, pilotos, vínculos y combate básico. Si faltan recursos verificados, la opción de recursos virtuales permite explorar el deck sin registrar copias físicas. Las reglas de preparación y los recursos se basan en las guías oficiales de [Magic](https://magic.wizards.com/en/how-to-play) y [Gundam](https://www.gundam-gcg.com/en/welcome/playguide.php).
 
-Los porcentajes representan el comportamiento bajo estas simplificaciones. Los efectos completos de las cartas, las interacciones, el daño de comandante, las habilidades como Burst y los sideboards siguen pendientes de modelado. El informe indica las infracciones de construcción, las fichas desconocidas y los recursos virtuales. El simulador consulta una instantánea de la base y no cambia las cantidades ni la composición física.
+La versión 0.7.0 incorpora reglas explícitas para efectos de robo, descartes, daño, ganancia y pérdida de vida, eliminación, fichas, aceleración, disparos de entrada, muerte y lanzamiento. En Magic se resuelve la interacción recíproca de ganancia y pérdida de vida, incluidas Exquisite Blood y Sanguine Bond, las palabras clave de combate reconocidas y Station para naves que se convierten en criaturas. Los contadores de carga habilitan las habilidades de sus niveles. En Gundam se modelan comandos Main y Action, Burst, Deploy, When Paired, Attack, vínculos, recuperación de unidades, reactivación de recursos y palabras clave como Repair, Breach, First Strike y Suppression.
+
+El informe incluye activaciones, cartas robadas por efectos, cobertura del texto de cada carta y frecuencia de ensamblaje y activación del combo reconocido. La verificación controlada del combo se muestra aparte de las partidas aleatorias. Las instrucciones no reconocidas quedan indicadas, y un hechizo con instrucciones desconocidas no se lanza como si solo tuviera los efectos parcialmente interpretados. Continúan pendientes las reglas completas de la pila de Magic, las condiciones especiales, multijugador, daño de comandante, cartas de doble cara, Auras y sideboards. Los resultados representan el modelo experimental. El simulador consulta una instantánea de la base y conserva las cantidades y la composición física.
 
 ### Línea de comandos
 
@@ -137,4 +139,5 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 - **0.4.0:** ventas e intercambios, historial comercial y conciliación del inventario.
 - **0.5.0:** Deck Builder inteligente, planes persistentes y optimización de decks existentes con cartas locales y opciones de catálogo externas.
 - **0.6.0:** simulador experimental de entrenamiento y duelos, evaluación comparativa de mejoras locales, agrupación por impresión exacta y actualización de precios con historial y revisión de incidencias.
+- **0.7.0-dev:** habilidades, efectos y combos modelados explícitamente en Magic y Gundam, con informes de activaciones y cobertura.
 

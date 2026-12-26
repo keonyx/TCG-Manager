@@ -235,6 +235,11 @@ th:first-child, td:first-child { padding-left:22px; } th:last-child, td:last-chi
 .simulation-card dl { margin:14px 0 0; }
 .simulation-card dl div { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 0; border-top:1px solid var(--line); }
 .simulation-card dt { color:var(--muted); font-size:12px; }
+.simulation-effects-panel { margin:22px 0; }
+.simulation-effects-panel .simulation-card { margin:10px 0; }
+.simulation-coverage { max-height:360px; overflow-y:auto; margin-top:12px; }
+.simulation-coverage article { border-top:1px solid var(--line); padding:10px 0; }
+.simulation-coverage p { margin:5px 0; font-size:12px; line-height:1.5; }
 .simulation-card dd { margin:0; font-weight:680; font-size:16px; white-space:nowrap; }
 .simulation-card details,.simulation-card p { font-size:12px; line-height:1.5; }
 .simulation-chart { margin:18px 0; }

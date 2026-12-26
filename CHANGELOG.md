@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0-dev
+
+- Primera ampliación del simulador con habilidades y hechizos reconocidos, disparos de eventos, robo, zonas de descarte, aceleración, daño y combate con palabras clave. Magic incluye el combo recíproco de ganancia y pérdida de vida; Gundam incorpora Main, Action, Burst, Deploy, vínculos y recuperación de unidades. El informe registra activaciones, cobertura y comprobación controlada de combos.
+
 ## 0.6.0 — 2026-12-26
 
 - Valoración actualizable por impresión exacta, edición manual en CLP/USD/EUR, restauración del precio de Sorted, actualización masiva USD desde Scryfall y TCGCSV, historial de observaciones y estados de consulta con conservación de precios anteriores cuando no hay coincidencia segura. Migración SQLite a esquema 7.
