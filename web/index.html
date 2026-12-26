@@ -29,7 +29,7 @@
   <main class="main">
     <header class="topbar">
       <div class="breadcrumb">TCG Manager <span>/</span> <strong id="breadcrumb">Colección</strong></div>
-      <div class="top-actions"><a class="button subtle" href="/api/export" download>↓ Exportar</a><button class="button secondary" id="sync-button">↻ Sincronizar</button><button class="button primary" id="import-button">＋ Importar CSV</button></div>
+      <div class="top-actions"><a class="button subtle" href="/api/export" download>↓ Exportar</a><button class="button secondary" id="sync-button">↻ Sincronizar</button><button class="button secondary" id="price-sync-button">↻ Actualizar precios</button><button class="button primary" id="import-button">＋ Importar CSV</button></div>
     </header>
     <div class="content">
       <div id="notice" class="notice" hidden role="status"></div>
@@ -39,7 +39,7 @@
         <section class="inventory-panel">
           <div class="panel-heading"><div><h2>Inventario</h2><p id="inventory-description">Todas tus cartas organizadas en un solo lugar.</p></div><div class="view-switch" aria-label="Vista de inventario"><button id="table-view" class="selected" title="Vista de tabla">☷</button><button id="grid-view" title="Vista de cartas">▦</button></div></div>
           <div class="game-tabs" id="game-tabs"><button class="active" data-game="all">Todos los juegos</button><button data-game="mtg"><span class="game-dot magic"></span>Magic</button><button data-game="gun"><span class="game-dot gundam"></span>Gundam</button></div>
-          <div class="filters"><label class="search-field"><span>⌕</span><input id="search" type="search" placeholder="Buscar carta, código o edición..." aria-label="Buscar cartas"></label><select id="status-filter" aria-label="Estado"><option value="all">Todos los estados</option><option value="available">Disponibles</option><option value="deck">En deck</option><option value="collection">Colección</option></select><select id="location-filter" aria-label="Carpeta o deck"><option value="all">Todas las listas</option></select><select id="set-filter" aria-label="Edición"><option value="all">Todas las ediciones</option></select><select id="sort-filter" aria-label="Orden"><option value="name">Nombre A–Z</option><option value="quantity">Mayor cantidad</option><option value="value">Mayor precio unit.</option><option value="set">Edición</option></select></div>
+          <div class="filters"><label class="search-field"><span>⌕</span><input id="search" type="search" placeholder="Buscar carta, código o edición..." aria-label="Buscar cartas"></label><select id="status-filter" aria-label="Estado"><option value="all">Todos los estados</option><option value="available">Disponibles</option><option value="deck">En deck</option><option value="collection">Colección</option></select><select id="location-filter" aria-label="Carpeta o deck"><option value="all">Todas las listas</option></select><select id="set-filter" aria-label="Edición"><option value="all">Todas las ediciones</option></select><select id="sort-filter" aria-label="Orden"><option value="name">Nombre A–Z</option><option value="quantity">Mayor cantidad</option><option value="value">Mayor precio por moneda</option><option value="set">Edición</option></select></div>
           <div class="results-bar"><span id="result-count">Cargando inventario...</span><span id="result-quantity"></span></div>
           <div id="inventory-results"></div>
           <div class="pagination" id="pagination" hidden><button class="button secondary" id="previous-page">‹ Anterior</button><span id="page-number"></span><button class="button secondary" id="next-page">Siguiente ›</button></div>
@@ -112,6 +112,20 @@
     <footer class="main-footer">TCG Manager <span>·</span> Datos de cartas: <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a><span>·</span><a href="https://deckodex.com" target="_blank" rel="noreferrer">Deckodex</a></footer>
   </main>
   <dialog id="card-dialog" class="card-dialog"><div id="card-detail"></div><button class="close-dialog" id="close-card" aria-label="Cerrar detalle">×</button></dialog>
+  <dialog id="price-dialog" class="import-dialog price-dialog">
+    <div class="dialog-head"><h2>Actualizar precio</h2><button class="dialog-close" id="close-price" aria-label="Cerrar precio">×</button></div>
+    <h3 id="price-card-name"></h3><p id="price-card-code" class="muted"></p>
+    <div class="price-current"><small>Precio vigente por copia</small><strong id="price-current-value"></strong><span id="price-current-source" class="muted"></span></div>
+    <p id="price-imported" class="muted"></p>
+    <button class="button secondary" id="price-fetch">↻ Consultar precio de mercado (USD)</button>
+    <form id="price-form"><div class="commerce-fields two"><label>Precio manual por copia<input type="number" id="price-amount" min="0.01" step="0.01" required></label><label>Moneda<select id="price-currency" required><option value="">Selecciona</option><option>CLP</option><option>USD</option><option>EUR</option></select></label></div><p class="muted">La valoración se aplica a todas las copias de esta impresión.</p><div class="list-actions"><button type="submit" class="button primary" id="price-save">Guardar precio manual</button><button type="button" class="button secondary" id="price-restore">Restaurar precio de Sorted</button></div></form>
+    <div id="price-error" class="error" role="alert"></div><h3>Historial de precios</h3><div id="price-history" class="price-history"></div>
+  </dialog>
+  <dialog id="price-sync-dialog" class="import-dialog">
+    <div class="dialog-head"><h2>Actualizar precios de mercado</h2><button class="dialog-close" id="close-price-sync" aria-label="Cerrar actualización de precios">×</button></div>
+    <p>Consulta precios de referencia en USD de Scryfall para Magic y TCGplayer a través de TCGCSV para Gundam. Se conservan los precios anteriores si la impresión o su valor no se pueden verificar.</p>
+    <form id="price-sync-form"><label class="field-label" for="price-sync-game">Colección</label><select id="price-sync-game"><option value="all">Magic y Gundam</option><option value="mtg">Magic</option><option value="gun">Gundam</option></select><label class="check"><input type="checkbox" id="price-sync-overwrite"> Actualizar también las impresiones con precio manual</label><div class="dialog-actions"><button class="button primary" id="price-sync-submit" type="submit">Actualizar precios</button></div><div class="error" id="price-sync-error" role="alert"></div></form>
+  </dialog>
   <dialog id="list-dialog" class="import-dialog">
     <div class="dialog-head"><h2 id="list-dialog-title">Nueva lista</h2><button class="dialog-close" id="close-list" aria-label="Cerrar">×</button></div>
     <form id="list-form"><label class="field-label" for="list-name">Nombre</label><input id="list-name" type="text" required maxlength="100" placeholder="Nombre de la lista"><label class="field-label" for="list-game">Juego</label><select id="list-game"><option value="mtg">Magic: The Gathering</option><option value="gun">Gundam Card Game</option></select><div id="format-field"><label class="field-label" for="list-format">Formato del deck</label><select id="list-format"></select></div><div class="dialog-actions"><button type="submit" class="button primary" id="save-list">Guardar</button></div><div id="list-error" class="error" role="alert"></div></form>

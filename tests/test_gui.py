@@ -264,6 +264,40 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(before["rows"], after["rows"])
         self.assertEqual(before["validations"], after["validations"])
 
+    def test_price_edit_history_restore_and_background_refresh(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token, folder=True, quantity=3), timeout=5):
+            pass
+        row = self.get_state()["rows"][0]
+        identifier = row["printing_id"]
+
+        def post(path, data):
+            request = Request(self.url + "/api/prices/" + path, data=json.dumps(data).encode(),
+                              headers={"X-TCG-Token": token, "Content-Type": "application/json"}, method="POST")
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        self.assertEqual(post("set", {"printing_id":identifier,"price":"1500","currency":"CLP"})["price_minor"],150000)
+        saved = self.get_state()["rows"][0]
+        self.assertEqual((saved["quantity"],saved["market_price_minor"],saved["currency"],saved["imported_market_price_minor"]), (3,150000,"CLP",120))
+        self.assertEqual(post("history", {"printing_id":identifier})["updates"][0]["source"],"manual")
+        with self.assertRaises(HTTPError) as error:
+            post("set", {"printing_id":identifier,"price":"1.20","currency":"CLP"})
+        self.assertEqual(error.exception.code,400)
+        post("restore", {"printing_id":identifier})
+        self.assertEqual(self.get_state()["rows"][0]["market_price_minor"],120)
+        mocked = {"total":1,"updated":1,"unchanged":0,"manual":0,"unavailable":0,"errors":0,"issues":[]}
+        with patch("gui.pricing.refresh_prices",return_value=mocked) as refresh:
+            self.assertEqual(post("refresh", {"printing_id":identifier})["kind"],"prices")
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                job=self.get_state()["job"]
+                if job["status"]=="complete": break
+                time.sleep(.02)
+            self.assertEqual(job["kind"],"prices")
+            self.assertEqual(job["result"],mocked)
+            refresh.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

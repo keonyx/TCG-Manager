@@ -91,6 +91,7 @@ function groupRows(rows) {
   }
   return [...groups.values()].map(members => ({members, row:members.find(row=>row.image_url) || members[0],
     quantity:sum(members), locations:new Set(members.map(row=>row.location_key)).size,
+    priceCurrency:members.find(row=>!row.review_required && row.market_price_minor != null)?.currency || "",
     price:Math.max(-1,...members.map(row=>row.review_required ? -1 : row.market_price_minor ?? -1))}));
 }
 
@@ -125,6 +126,7 @@ function referencePrice(rows) {
   const {values, review, missing} = priceSummary(rows, true);
   return [...values, ...(review ? ["Revisar precio"] : []), ...(missing ? ["Sin precio"] : [])].join(" · ");
 }
+const priceSourceName = source => ({sorted:"Sorted", manual:"Manual", scryfall:"Scryfall", tcgcsv:"TCGplayer / TCGCSV"}[source] || "Sorted");
 const commerceButton = row => row.status === "deck" ? "" : `<button class="move-button commerce-button" data-commerce="${state.rows.indexOf(row)}">Comerciar</button>`;
 
 function table(groups) {
@@ -135,7 +137,7 @@ function table(groups) {
     <td><span class="number">${esc(row.collector_number)}</span><br><span class="muted">${esc(row.set_code)}</span></td>
     <td>${esc(row.finish)} · ${esc(row.language)}<br><span class="muted">${new Set(members.map(r=>r.condition)).size > 1 ? "Varias condiciones" : esc(row.condition)}</span></td>
     <td>${group.locations > 1 ? `<strong>${group.locations} ubicaciones</strong>` : `<span class="badge ${esc(row.status)}">${esc(statusName(row.status))}</span><br><span class="muted">${esc(row.location)}</span>`}</td>
-    <td class="number">${fmt.format(group.quantity)}</td><td class="price">${groupPrice(group)}</td>
+    <td class="number">${fmt.format(group.quantity)}</td><td class="price"><button class="price-reference-button" type="button" data-price="${row.printing_id}" aria-label="Actualizar precio de ${esc(row.card_name)} · ${esc(row.collector_number)}">${groupPrice(group)}</button><small class="price-source-label">${esc(priceSourceName(row.price_source))}</small></td>
     <td><div class="group-actions">${members.length > 1 ? `<button class="move-button" ${groupAttr(group)}>Ver copias</button>` : `<button class="move-button" data-move="${state.rows.indexOf(row)}" title="Mover copias de ${esc(row.card_name)}">↔ Mover</button>${commerceButton(row)}`}</div></td>
     </tr>`; }).join("")}</tbody></table></div>`;
 }
@@ -146,7 +148,7 @@ function gallery(groups) {
   ${image(row,"gallery-image")}<div class="gallery-card-name">${esc(row.card_name)}</div>
   <div class="gallery-card-meta"><strong class="number">${esc(row.collector_number)}</strong><strong>×${group.quantity}</strong></div>
   <div class="gallery-card-meta"><span>${esc(row.set_code)} · ${esc(row.finish)} · ${esc(row.language)}</span></div>
-  <div class="gallery-card-meta"><span class="gallery-price">${groupPrice(group)}</span><span>por copia</span></div>
+  <div class="gallery-card-meta"><span class="gallery-price">${groupPrice(group)}</span><span>${esc(priceSourceName(row.price_source))}</span></div>
   <div class="gallery-card-meta"><span>${gameName(row.game)}</span><span>${group.locations > 1 ? `${group.locations} ubicaciones` : esc(statusName(row.status))}</span></div></button>`;}).join("")}</div>`;
 }
 
@@ -165,12 +167,12 @@ function renderCollection() {
   const compareName = (a,b) => a.row.card_name.localeCompare(b.row.card_name) || a.row.set_code.localeCompare(b.row.set_code) ||
     a.row.collector_number.localeCompare(b.row.collector_number,undefined,{numeric:true}) || a.row.finish.localeCompare(b.row.finish) || a.row.language.localeCompare(b.row.language);
   groups.sort(sort === "quantity" ? (a,b) => b.quantity - a.quantity || compareName(a,b)
-    : sort === "value" ? (a,b) => b.price - a.price || compareName(a,b)
+    : sort === "value" ? (a,b) => (a.price < 0) - (b.price < 0) || (a.priceCurrency || "ZZZ").localeCompare(b.priceCurrency || "ZZZ") || b.price - a.price || compareName(a,b)
     : sort === "set" ? (a,b) => a.row.set_code.localeCompare(b.row.set_code) || compareName(a,b) : compareName);
   $("result-count").textContent = counted(groups.length,"impresión distinta","impresiones distintas");
   $("result-quantity").textContent = counted(sum(rows),"carta física","cartas físicas");
   $("inventory-description").textContent = state.imports[0] && !state.imports[0].currency ?
-    "Precios de Sorted · moneda sin confirmar" : "Cartas, impresiones y ubicaciones registradas.";
+    "Precios por impresión y fuente · moneda de Sorted sin confirmar" : "Cartas, impresiones y precios por fuente y moneda.";
   const totalPages = Math.max(1,Math.ceil(groups.length/PAGE_SIZE));
   collectionPage = Math.min(collectionPage,totalPages-1);
   const visible = groups.slice(collectionPage*PAGE_SIZE,(collectionPage+1)*PAGE_SIZE);
@@ -255,7 +257,11 @@ function renderActivity() {
     return event(gameName(game),`${rows.filter(row=>row.catalog_status==="matched").length}/${rows.length} impresiones verificadas`);
   }).join("");
   const pending = catalogRows.filter(row=>row.catalog_status!=="matched");
+  const priceJob = state.job.kind === "prices" && state.job.status === "complete" ? state.job.result : null;
   $("activity-results").innerHTML = [
+    ...(priceJob ? [activityBox("Última actualización de precios",event(dateLabel(priceJob.completed_at),
+      `${priceJob.updated} valoraciones registradas · ${priceJob.unchanged} sin cambios · ${priceJob.manual} manuales conservadas · ${priceJob.unavailable} sin coincidencia/precio · ${priceJob.errors} errores`) +
+      priceJob.issues.map(item=>event(`${item.name} · ${item.code}`,item.reason)).join(""))] : []),
     activityBox("Importaciones de Sorted", state.imports.map(row => event(row.filename,
       `${dateLabel(row.imported_at)} · ${row.total_quantity} cartas · ${row.consolidated_rows} registros`)).join("")),
     activityBox("Catálogos externos", state.runs.map(row => event(dateLabel(row.completed_at || row.started_at),
@@ -285,6 +291,9 @@ function render() {
   renderSimulationChoices();
   $("sync-button").disabled = state.job.status === "running";
   $("sync-button").textContent = state.job.status === "running" ? "↻ Sincronizando…" : "↻ Sincronizar";
+  $("price-sync-button").disabled = state.job.status === "running";
+  $("price-sync-button").textContent = state.job.status === "running" && state.job.kind === "prices" ? "↻ Actualizando precios…" : "↻ Actualizar precios";
+  if ($("price-dialog").open) updatePriceControls();
 }
 
 function setPage(next) {
@@ -561,6 +570,109 @@ function postJson(path, data) {
     body:JSON.stringify(data)});
 }
 
+let editingPrice = null, priceBusy = false;
+
+function updatePriceControls() {
+  const locked = priceBusy || state.job.status === "running";
+  $("price-save").disabled = locked;
+  $("price-fetch").disabled = locked;
+  $("price-restore").disabled = locked || state.rows.find(row=>row.printing_id === editingPrice)?.price_source === "sorted";
+}
+
+function priceCurrencyFields() {
+  const clp = $("price-currency").value === "CLP";
+  $("price-amount").step = clp ? "1" : "0.01";
+  $("price-amount").min = clp ? "1" : "0.01";
+}
+
+async function openPriceEditor(identifier) {
+  const rows = state.rows.filter(row=>row.printing_id === identifier);
+  if (!rows.length) return;
+  editingPrice = identifier;
+  const row = rows[0];
+  $("price-card-name").textContent = row.card_name;
+  $("price-card-code").textContent = `${row.collector_number} · ${row.set_code} · ${row.finish} · ${row.language} · ${sum(rows)} copias`;
+  $("price-current-value").textContent = referencePrice(rows);
+  $("price-current-source").textContent = `${priceSourceName(row.price_source)} · ${dateLabel(row.price_updated_at)}`;
+  const original = rows.map(item=>({...item,market_price_minor:item.imported_market_price_minor,currency:item.imported_currency}));
+  $("price-imported").textContent = `Precio importado de Sorted · ${referencePrice(original)}`;
+  const known = new Set(rows.map(item=>item.market_price_minor));
+  $("price-currency").value = row.currency || "";
+  $("price-amount").value = row.currency && known.size === 1 && row.market_price_minor != null ? row.market_price_minor / 100 : "";
+  priceCurrencyFields();
+  $("price-fetch").textContent = row.price_source === "manual" ? "↻ Reemplazar con precio de mercado (USD)" : "↻ Actualizar con precio de mercado (USD)";
+  $("price-error").textContent = "";
+  $("price-history").textContent = "Cargando historial…";
+  updatePriceControls();
+  if ($("card-dialog").open) $("card-dialog").close();
+  if (!$("price-dialog").open) $("price-dialog").showModal();
+  try {
+    const report = await postJson("/api/prices/history",{printing_id:identifier});
+    if (editingPrice !== identifier || !$("price-dialog").open) return;
+    const historyRows = report.updates.map(item=>{
+      const url = safeUrl(item.source_url);
+      const source = priceSourceName(item.source);
+      const amount = item.source === "sorted" ? "Restauración de Sorted" : `${money(item.amount_minor)} ${item.currency}`;
+      return `<div class="event"><strong>${esc(amount)} · ${url ? `<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(source)} ↗</a>` : esc(source)}</strong><small>${esc(dateLabel(item.observed_at))}</small></div>`;
+    });
+    const imports = report.imports.map(item=>`<div class="event"><strong>${esc(referencePrice([{...item,review_required:false}]))} · Sorted</strong><small>${esc(dateLabel(item.imported_at))} · ${esc(item.condition)} · ${esc(item.location)}</small></div>`);
+    $("price-history").innerHTML = [...historyRows,...imports].join("") || '<p class="muted">Todavía no hay valoraciones registradas.</p>';
+  } catch(error) { if (editingPrice === identifier) $("price-history").textContent = error.message; }
+}
+
+$("price-currency").addEventListener("change",priceCurrencyFields);
+$("close-price").addEventListener("click",()=>{ $("price-dialog").close(); editingPrice=null; });
+$("price-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if (priceBusy || editingPrice == null) return;
+  const identifier=editingPrice;
+  priceBusy=true; updatePriceControls(); $("price-error").textContent="";
+  try {
+    await postJson("/api/prices/set",{printing_id:identifier,price:$("price-amount").value,currency:$("price-currency").value});
+    await reload();
+    if (editingPrice === identifier && $("price-dialog").open) await openPriceEditor(identifier);
+    notice("Precio manual guardado para esta impresión.");
+  } catch(error) { $("price-error").textContent=error.message; }
+  finally { priceBusy=false; updatePriceControls(); }
+});
+$("price-restore").addEventListener("click",async()=>{
+  if (priceBusy || editingPrice == null) return;
+  const identifier=editingPrice;
+  priceBusy=true; updatePriceControls(); $("price-error").textContent="";
+  try {
+    await postJson("/api/prices/restore",{printing_id:identifier}); await reload();
+    if (editingPrice === identifier && $("price-dialog").open) await openPriceEditor(identifier);
+    notice("Precio de Sorted restaurado.");
+  } catch(error) { $("price-error").textContent=error.message; }
+  finally { priceBusy=false; updatePriceControls(); }
+});
+
+async function startPriceUpdate(data, dialog, errorId) {
+  $(errorId).textContent="";
+  try {
+    await postJson("/api/prices/refresh",data);
+    $(dialog).close(); editingPrice=null;
+    notice("Consultando precios de mercado en USD…");
+    pollSync();
+  } catch(error) { $(errorId).textContent=error.message; }
+}
+$("price-fetch").addEventListener("click",async()=>{
+  if (editingPrice == null || priceBusy) return;
+  priceBusy=true; updatePriceControls();
+  try { await startPriceUpdate({printing_id:editingPrice,overwrite_manual:true},"price-dialog","price-error"); }
+  finally { priceBusy=false; updatePriceControls(); }
+});
+$("price-sync-button").addEventListener("click",()=>{
+  $("price-sync-form").reset(); $("price-sync-error").textContent="";
+  $("price-sync-game").value=activeGame; $("price-sync-dialog").showModal();
+});
+$("close-price-sync").addEventListener("click",()=>$("price-sync-dialog").close());
+$("price-sync-form").addEventListener("submit",async event=>{
+  event.preventDefault(); $("price-sync-submit").disabled=true;
+  try { await startPriceUpdate({game:$("price-sync-game").value,overwrite_manual:$("price-sync-overwrite").checked},"price-sync-dialog","price-sync-error"); }
+  finally { $("price-sync-submit").disabled=false; }
+});
+
 let simulationMode = "solo", simulationResult = null, simulationBusy = false;
 
 function renderSimulationChoices() {
@@ -833,7 +945,7 @@ function refreshOutgoingQuantity() {
   $("out-qty").max = available;
   $("out-qty").value = 1;
   $("add-out").disabled = available <= 0;
-  $("out-reference").textContent = row ? `Referencia Sorted por copia · ${row.collector_number} · ${referencePrice([row])}` : "";
+  $("out-reference").textContent = row ? `Referencia ${priceSourceName(row.price_source)} por copia · ${row.collector_number} · ${referencePrice([row])}` : "";
 }
 
 function refreshIncoming() {
@@ -961,6 +1073,7 @@ function cardDetail(row) {
     ["Rareza",row.rarity],["Idioma",row.language],["Condición",row.condition],["Copias",row.quantity],
     ["Ubicación",row.location],["Precio unitario",row.review_required ? "Revisión pendiente" :
       money(row.market_price_minor) + (row.market_price_minor != null ? " " + (row.currency || "(moneda sin confirmar)") : "")],
+    ["Fuente del precio",`${priceSourceName(row.price_source)} · ${dateLabel(row.price_updated_at)}`],
     ["Catálogo",({matched:"Verificado", pending:"Pendiente", unsynced:"Sin sincronizar"})[row.catalog_status]]];
   const review = state.reviews.find(note => note.game === row.game && note.card_name === row.card_name);
   const link = safeUrl(row.canonical_url);
@@ -972,7 +1085,7 @@ function cardDetail(row) {
     ${row.rules_text ? `<h3>Texto de la carta</h3><p>${esc(row.rules_text)}</p>` : ""}
     ${review ? `<h3>Revisión física</h3><p>${esc(review.note)}</p>` : ""}
     ${row.catalog_issue ? `<h3>Incidencia de catálogo</h3><p>${esc(row.catalog_issue)}</p>` : ""}
-    <div class="group-actions"><button class="button primary" data-move="${state.rows.indexOf(row)}">↔ Mover copias</button>${commerceButton(row)}</div>
+    <div class="group-actions"><button class="button primary" data-move="${state.rows.indexOf(row)}">↔ Mover copias</button>${commerceButton(row)}<button class="button secondary" data-price="${row.printing_id}">Actualizar precio</button></div>
     </div></div>`;
   if (!$("card-dialog").open) $("card-dialog").showModal();
 }
@@ -984,7 +1097,7 @@ function groupDetail(indices) {
   $("card-detail").innerHTML = `<div class="detail-layout"><div>${image(row,"detail-image",true)}</div>
     <div class="detail-right"><span class="card-subtitle">${dot(row.game)} ${gameName(row.game)}</span><h2>${esc(row.card_name)}</h2>
     <p><strong>${esc(row.collector_number)}</strong> · ${esc(row.set_code)} · ${esc(row.finish)} · ${esc(row.language)}</p>
-    <p>${counted(group.quantity,"copia","copias")} · ${counted(group.locations,"ubicación","ubicaciones")}</p>
+    <p>${counted(group.quantity,"copia","copias")} · ${counted(group.locations,"ubicación","ubicaciones")}</p><button class="button secondary" data-price="${row.printing_id}">Actualizar precio</button>
     <h3>Copias de esta impresión</h3><div class="group-copies">${members.map(item=>`<article class="group-copy">
       <div><strong>${esc(item.set_code)} ${esc(item.collector_number)} · ×${fmt.format(item.quantity)}</strong>
       <small>${esc(item.finish)} · ${esc(item.language)} · ${esc(item.condition)}</small>
@@ -996,6 +1109,8 @@ function groupDetail(indices) {
 }
 
 document.addEventListener("click", event => {
+  const price = event.target.closest("[data-price]");
+  if (price) { event.stopPropagation(); openPriceEditor(Number(price.dataset.price)); return; }
   const trade = event.target.closest("[data-commerce]");
   if (trade) {
     if ($("card-dialog").open) $("card-dialog").close();
@@ -1076,13 +1191,15 @@ async function pollSync() {
   try {
     await reload();
     const job=state.job;
-    if (job.status === "running") { pollTimer=setTimeout(pollSync,1300); return; }
+    if (job.status === "running") { if (job.kind === "prices") notice(job.message || "Consultando precios de mercado…"); pollTimer=setTimeout(pollSync,1300); return; }
     if (job.status === "complete") {
       const result=job.result;
-      notice(`Catálogo actualizado: ${result.matched}/${result.total} coincidencias · ${result.unmatched} pendientes · ${result.errors} errores.`,
+      if (job.kind === "prices") {
+        notice(`Precios: ${result.updated} valoraciones registradas · ${result.unchanged} sin cambios · ${result.manual} manuales conservadas · ${result.unavailable} sin precio verificable · ${result.errors} errores. Consulta Actividad para el detalle.`,Boolean(result.unavailable || result.errors));
+      } else notice(`Catálogo actualizado: ${result.matched}/${result.total} coincidencias · ${result.unmatched} pendientes · ${result.errors} errores.`,
         Boolean(result.unmatched || result.errors));
     } else if (job.status === "error") notice(job.message,true);
-  } catch(error) { notice(error.message,true); $("sync-button").disabled=false; }
+  } catch(error) { notice(error.message,true); $("sync-button").disabled=false; $("price-sync-button").disabled=false; }
 }
 $("sync-button").addEventListener("click",async()=>{
   $("sync-button").disabled=true;

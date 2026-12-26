@@ -22,6 +22,7 @@ import deck_optimizer
 import deck_validation
 import match_simulator
 import organizer
+import pricing
 import tcg
 
 
@@ -109,21 +110,46 @@ class Application:
         if not self.write_lock.acquire(blocking=False):
             raise RuntimeError("Hay otra operación en curso.")
         with self.job_lock:
-            self.job = {"status": "running"}
+            self.job = {"status": "running", "kind": "catalog"}
 
         def worker():
             try:
                 with closing(self.connect()) as db:
                     result = catalog.sync_catalog(db, self.db_path.parent / "cache", refresh=refresh)
-                job = {"status": "complete", "result": result}
+                job = {"status": "complete", "kind": "catalog", "result": result}
             except Exception as error:
-                job = {"status": "error", "message": str(error)}
+                job = {"status": "error", "kind": "catalog", "message": str(error)}
             finally:
                 with self.job_lock:
                     self.job = job
                 self.write_lock.release()
 
         threading.Thread(target=worker, name="catalog-sync", daemon=True).start()
+
+    def start_price_sync(self, data):
+        pricing.refresh_settings(data)
+        if not self.write_lock.acquire(blocking=False):
+            raise RuntimeError("Hay otra operación en curso.")
+
+        def progress(done, total, message):
+            with self.job_lock:
+                self.job = {"status": "running", "kind": "prices", "done": done, "total": total, "message": message}
+
+        progress(0, 0, "Consultando precios de mercado…")
+
+        def worker():
+            try:
+                with closing(self.connect()) as db, db:
+                    result = pricing.refresh_prices(db, self.db_path.parent / "cache", data, progress=progress)
+                job = {"status": "complete", "kind": "prices", "result": result}
+            except Exception as error:
+                job = {"status": "error", "kind": "prices", "message": str(error)}
+            finally:
+                with self.job_lock:
+                    self.job = job
+                self.write_lock.release()
+
+        threading.Thread(target=worker, name="price-sync", daemon=True).start()
 
     def export(self):
         with closing(self.connect()) as db:
@@ -209,7 +235,16 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/sync":
                 app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
                 self.send_json(202, {"status": "running"})
-            elif path in ("/api/builder/recommend", "/api/builder/analyse", "/api/builder/load", "/api/builder/improve", "/api/simulator/run"):
+            elif path == "/api/prices/refresh":
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 10000:
+                    raise ValueError("Solicitud de precios inválida.")
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("Solicitud de precios inválida.")
+                app.start_price_sync(data)
+                self.send_json(202, {"status": "running", "kind": "prices"})
+            elif path in ("/api/builder/recommend", "/api/builder/analyse", "/api/builder/load", "/api/builder/improve", "/api/simulator/run", "/api/prices/history"):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 250000:
                     raise ValueError("Solicitud de Deck Builder inválida.")
@@ -220,10 +255,11 @@ class Handler(BaseHTTPRequestHandler):
                              "/api/builder/analyse":deck_builder.published,
                              "/api/builder/load":deck_builder.load_plan,
                              "/api/builder/improve":deck_optimizer.improve,
-                             "/api/simulator/run":match_simulator.simulate}[path]
+                             "/api/simulator/run":match_simulator.simulate,
+                             "/api/prices/history":pricing.history}[path]
                 self.send_json(200, app.builder_query(operation, data))
             elif path in ("/api/lists", "/api/move", "/api/resolve", "/api/commerce", "/api/commerce/void",
-                          "/api/builder/save", "/api/builder/build", "/api/builder/apply-improvements"):
+                          "/api/builder/save", "/api/builder/build", "/api/builder/apply-improvements", "/api/prices/set", "/api/prices/restore"):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 100000:
                     raise ValueError("Solicitud de organización inválida.")
@@ -237,7 +273,9 @@ class Handler(BaseHTTPRequestHandler):
                               "/api/commerce/void": commerce.void,
                               "/api/builder/save":deck_builder.save_plan,
                               "/api/builder/build":lambda db, data:deck_builder.build_plan(db, data, app.db_path.parent / "cache"),
-                              "/api/builder/apply-improvements":deck_optimizer.apply_improvements}
+                              "/api/builder/apply-improvements":deck_optimizer.apply_improvements,
+                              "/api/prices/set":pricing.set_manual,
+                              "/api/prices/restore":pricing.restore_sorted}
                 self.send_json(200, app.organize(operations[path], data))
             else:
                 self.send_json(404, {"error": "Ruta no encontrada."})

@@ -2,6 +2,7 @@
 
 ## 0.6.0-dev
 
+- Valoración actualizable por impresión exacta, edición manual en CLP/USD/EUR, restauración del precio de Sorted, actualización masiva USD desde Scryfall y TCGCSV, historial de observaciones y estados de consulta con conservación de precios anteriores cuando no hay coincidencia segura. Migración SQLite a esquema 6.
 - Inventario, carpetas y decks agrupados por impresión exacta, incluidos códigos de arte alternativo, acabados e idiomas. Precios unitarios por impresión o rangos de valores, códigos visibles en la galería y precios de referencia en ventas e intercambios.
 - Primera versión experimental del simulador de partidas de Magic y Gundam. Entrenamiento individual, duelos simplificados, comparación con el Deck Builder, semilla reproducible, análisis por turno, detalle de una partida y exportación JSON.
 - Preparación y desarrollo diferenciados por juego, revisión de construcción y recursos virtuales explícitos para decks de Gundam incompletos. Las simulaciones utilizan una instantánea de la colección y no modifican el stock.

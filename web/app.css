@@ -114,6 +114,18 @@ th:first-child, td:first-child { padding-left:22px; } th:last-child, td:last-chi
 .group-actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
 .number { font-variant-numeric:tabular-nums; color:var(--text); font-weight:650; }
 .muted { color:var(--muted); }.price { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.price-reference-button { text-align:left; border:0; padding:3px 0; color:var(--accent); background:transparent; font:inherit; font-weight:650; }
+.price-reference-button:hover { text-decoration:underline; }
+.price-source-label { color:var(--muted); font-size:10px; display:block; margin-top:2px; }
+.price-dialog { width:600px; }
+.price-current { display:grid; gap:6px; padding:14px; background:#151b22; border:1px solid var(--line); border-radius:8px; margin:12px 0; }
+.price-current strong { font-size:21px; color:var(--accent); }
+.price-current small,.price-current span { font-size:12px; }
+.price-dialog .commerce-fields { margin-top:18px; }
+.price-history { max-height:190px; overflow-y:auto; margin-top:8px; }
+.price-history .event small { display:block; color:var(--muted); margin:4px 0; }
+.price-history a { color:var(--accent); }
+.top-actions { flex-wrap:wrap; }
 .card-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); padding: 0 22px 22px; gap:15px; }
 .gallery-card { display:block; text-align:left; border:1px solid var(--line); background:#141b22; border-radius:8px; overflow:hidden; padding:9px; min-width:0; }
 .gallery-card:hover { border-color:var(--accent); }

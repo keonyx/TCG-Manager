@@ -9,6 +9,7 @@ INSERT OR IGNORE INTO schema_version VALUES (2);
 INSERT OR IGNORE INTO schema_version VALUES (3);
 INSERT OR IGNORE INTO schema_version VALUES (4);
 INSERT OR IGNORE INTO schema_version VALUES (5);
+INSERT OR IGNORE INTO schema_version VALUES (6);
 
 CREATE TABLE IF NOT EXISTS games (
   code TEXT PRIMARY KEY,
@@ -213,6 +214,24 @@ CREATE TABLE IF NOT EXISTS deck_plans (
   target_list_id INTEGER UNIQUE REFERENCES local_lists(id)
 );
 
+CREATE TABLE IF NOT EXISTS price_updates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  printing_id INTEGER NOT NULL REFERENCES printings(id),
+  source TEXT NOT NULL CHECK(source IN ('manual','scryfall','tcgcsv','sorted')),
+  amount_minor INTEGER CHECK(amount_minor > 0 AND amount_minor <= 1000000000000),
+  currency TEXT CHECK(currency IN ('USD','EUR','CLP')),
+  observed_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  source_url TEXT,
+  CHECK((source='sorted' AND amount_minor IS NULL AND currency IS NULL)
+     OR (source<>'sorted' AND amount_minor IS NOT NULL AND currency IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS price_updates_printing ON price_updates(printing_id, id);
+
+CREATE VIEW IF NOT EXISTS current_price_updates AS
+  SELECT p.* FROM price_updates p
+  WHERE p.id=(SELECT MAX(x.id) FROM price_updates x WHERE x.printing_id=p.printing_id);
+
 CREATE VIEW IF NOT EXISTS commerce_adjustments AS
  SELECT l.source_location_id, l.printing_id, l.source_board, l.condition,
         SUM(CASE l.direction WHEN 'in' THEN l.quantity ELSE -l.quantity END) AS delta
@@ -240,25 +259,36 @@ CREATE VIEW inventory AS
       SELECT 1 FROM holdings h WHERE h.import_id=i.id AND h.location_id=a.source_location_id
       AND h.printing_id=a.printing_id AND h.board=a.source_board AND h.condition=a.condition
     )
+  ), valuation AS (
+    SELECT h.*, i.currency AS imported_currency, i.imported_at,
+           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.amount_minor ELSE h.market_price_minor END AS effective_price,
+           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN 'known' ELSE h.market_status END AS effective_status,
+           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.currency ELSE i.currency END AS effective_currency,
+           COALESCE(u.source,'sorted') AS price_source,
+           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.observed_at ELSE i.imported_at END AS price_updated_at,
+           u.source_url
+    FROM stock h JOIN latest_import i ON i.id=h.import_id
+    LEFT JOIN current_price_updates u ON u.printing_id=h.printing_id
   )
   SELECT h.import_id, l.game, l.list_type, l.name AS location,
          l.parent_type, l.parent_name, l.format, l.status,
          c.name AS card_name, p.set_code, p.set_name,
          p.collector_number, p.rarity, p.finish, p.language,
          h.condition, h.board, h.quantity, p.id AS printing_id,
-         h.market_price_minor, h.market_status, i.currency,
+         h.effective_price AS market_price_minor, h.effective_status AS market_status, h.effective_currency AS currency,
          EXISTS(
            SELECT 1 FROM review_notes n
            WHERE n.game = l.game AND n.card_name = c.name AND n.status = 'open'
          ) AS review_required,
          CASE
-           WHEN h.market_price_minor IS NOT NULL AND NOT EXISTS(
+           WHEN h.effective_price IS NOT NULL AND NOT EXISTS(
              SELECT 1 FROM review_notes n
              WHERE n.game = l.game AND n.card_name = c.name AND n.status = 'open'
-           ) THEN h.market_price_minor * h.quantity
-         END AS market_total_minor
-  FROM stock h
-  JOIN latest_import i ON i.id = h.import_id
+           ) THEN h.effective_price * h.quantity
+         END AS market_total_minor,
+         h.market_price_minor AS imported_market_price_minor, h.market_status AS imported_market_status,
+         h.imported_currency, h.price_source, h.price_updated_at, h.source_url AS price_source_url
+  FROM valuation h
   JOIN locations l ON l.id = h.location_id
   JOIN printings p ON p.id = h.printing_id
   JOIN cards c ON c.id = p.card_id

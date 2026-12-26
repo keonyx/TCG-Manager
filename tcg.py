@@ -427,19 +427,19 @@ def print_summary(db):
     effective = db.execute("SELECT COALESCE(SUM(quantity),0) FROM inventory").fetchone()[0]
     print("Existencias vigentes con operaciones comerciales: {} cartas.".format(effective))
     rows = db.execute(
-        "SELECT game, status, location, SUM(quantity) AS cards, COUNT(*) AS records, "
+        "SELECT game, status, location, currency, SUM(quantity) AS cards, COUNT(*) AS records, "
         "SUM(market_total_minor) AS value_minor, "
         "SUM(CASE WHEN market_total_minor IS NULL THEN quantity ELSE 0 END) AS unpriced "
-        "FROM inventory GROUP BY game, status, location "
-        "ORDER BY game, status, location"
+        "FROM inventory GROUP BY game, status, location, currency "
+        "ORDER BY game, status, location, currency"
     )
     for row in rows:
         value = (row["value_minor"] or 0) / 100
         print(
-            "{} | {:10} | {}: {} cartas, {} registros, valoración parcial {:.2f}, "
+            "{} | {:10} | {}: {} cartas, {} registros, valoración parcial {:.2f} {}, "
             "{} sin precio confirmado".format(
                 row["game"], row["status"], row["location"], row["cards"],
-                row["records"], value, row["unpriced"],
+                row["records"], value, row["currency"] or "(moneda sin confirmar)", row["unpriced"],
             )
         )
     print("Advertencias: {}".format(latest["warning_count"]))
@@ -460,7 +460,7 @@ def list_inventory(db, game=None, status=None):
     sql += " ORDER BY game, location, card_name, set_code, collector_number"
     for row in db.execute(sql, values):
         price = (
-            "{:.2f}".format(row["market_price_minor"] / 100)
+            "{:.2f} {}".format(row["market_price_minor"] / 100, row["currency"] or "(moneda sin confirmar)")
             if row["market_price_minor"] is not None else row["market_status"]
         )
         print(
