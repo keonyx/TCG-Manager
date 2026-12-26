@@ -2,6 +2,7 @@
 
 ## 0.7.0-dev
 
+- Segunda ampliación del simulador: pila de Magic con respuestas, contrarrestos de hechizos y habilidades, costes y objetivos fijados al activar o lanzar, Auras sencillas, Landfall, Earthbend, recuperación y efectos estáticos específicos. Gundam incluye activaciones de Impulse, Sword Impulse desde trash, bases y uso alternativo de comandos como pilotos. Informes con contadores de pila, secuencias controladas y activaciones por interacción.
 - Primera ampliación del simulador con habilidades y hechizos reconocidos, disparos de eventos, robo, zonas de descarte, aceleración, daño y combate con palabras clave. Magic incluye el combo recíproco de ganancia y pérdida de vida; Gundam incorpora Main, Action, Burst, Deploy, vínculos y recuperación de unidades. El informe registra activaciones, cobertura y comprobación controlada de combos.
 
 ## 0.6.0 — 2026-12-26

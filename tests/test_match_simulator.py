@@ -13,6 +13,136 @@ class MatchSimulatorTests(unittest.TestCase):
         return sim.Deck("Test", game, "mtg_commander" if leaders else "mtg_modern" if game == "mtg" else "gun_standard",
                         cards, leaders or [], 10 if game == "gun" else 0, {}, {}, 0)
 
+    def magic_card(self,name,type_line,text,cost="{U}",**extra):
+        return sim.compile_card("mtg",{"name":name,"board":"Main Deck","card":{"type_line":type_line,"mana_cost":cost,"oracle_text":text,**extra}})
+
+    def test_magic_stack_counter_war_and_cast_trigger(self):
+        island=sim.Card("Island","land",mana="U")
+        draw=self.magic_card("Insight","Sorcery","Draw two cards.")
+        counter=self.magic_card("Counterspell","Instant","Counter target spell.")
+        veto=self.magic_card("Veto","Instant","This spell can't be countered.\nCounter target noncreature spell.")
+        trigger=self.magic_card("Mage","Creature","Whenever you cast a noncreature spell, draw a card.",power="1",toughness="1")
+        deck=self.deck("mtg",[island]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        p.hand=[draw,counter]; q.hand=[veto]
+        p.board=[sim.Permanent(island,0),sim.Permanent(island,0),sim.Permanent(trigger,0)]
+        q.board=[sim.Permanent(island,0)]
+        events=[]; stack=sim.magic_window(p,q,2,events)
+        slots,pay=sim.magic_payment(p,draw,2); stack.cast(p,q,draw,slots,pay); stack.run()
+        self.assertIn(draw,p.graveyard); self.assertIn(veto,q.graveyard); self.assertIn(counter,p.hand)
+        self.assertEqual(p.effect_draws,1) # Cast trigger survives countering the spell.
+        self.assertEqual(q.stack_counts["countered"],1)
+        self.assertFalse(stack.items)
+
+    def test_simultaneous_triggers_follow_active_nonactive_order(self):
+        land=sim.Card("Island","land",mana="U")
+        a=self.magic_card("Active","Enchantment","Whenever a creature enters, draw a card.")
+        b=self.magic_card("Standby","Enchantment","Whenever a creature enters, draw a card.")
+        deck=self.deck("mtg",[land]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        p.board=[sim.Permanent(a,1)]; q.board=[sim.Permanent(b,1)]
+        events=[]; stack=sim.magic_window(p,q,2,events,False)
+        sim.enter_magic(q,p,sim.Permanent(sim.Card("Flash creature","creature",power=1,health=1),2),2,events)
+        stack.run()
+        self.assertLess(events.index("Pila −: Standby"),events.index("Pila −: Active"))
+        self.assertEqual((p.effect_draws,q.effect_draws),(1,1))
+
+    def test_magic_stack_target_does_not_retarget_after_blink(self):
+        land=sim.Card("Island","land",mana="U")
+        kill=self.magic_card("Kill","Instant","Destroy target creature.")
+        blink=self.magic_card("Blink","Instant","Exile target creature you control, then return that card to the battlefield under your control.")
+        unit=sim.Card("Unit","creature",power=3,health=3)
+        small=sim.Card("Small","creature",power=1,health=1)
+        deck=self.deck("mtg",[land]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        p.hand=[kill]; q.hand=[blink]
+        p.board=[sim.Permanent(land,0)]; original=sim.Permanent(unit,0)
+        q.board=[sim.Permanent(land,0),original,sim.Permanent(small,0)]
+        stack=sim.magic_window(p,q,2,[])
+        slots,pay=sim.magic_payment(p,kill,2); stack.cast(p,q,kill,slots,pay); stack.run()
+        self.assertNotIn(original,q.board)
+        self.assertEqual({x.card.name for x in q.board if x.is_creature},{"Small","Unit"})
+        self.assertEqual(p.stack_counts["invalid_targets"],1)
+
+    def test_magic_activation_cost_and_countering_an_ability(self):
+        island=sim.Card("Island","land",mana="U")
+        station=self.magic_card("Blasting Station","Artifact","{T}, Sacrifice a creature: This artifact deals 1 damage to any target.\nWhenever a creature enters, you may untap this artifact.")
+        counter=self.magic_card("Louisoix's Sacrifice","Instant","As an additional cost to cast this spell, sacrifice a legendary creature or pay {2}.\nCounter target activated ability, triggered ability, or noncreature spell.")
+        deck=self.deck("mtg",[island]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        token=sim.Permanent(sim.Card("Token","creature",power=1,health=1,token=True),1)
+        p.board=[sim.Permanent(station,1),token]; p.hand=[]
+        q.board=[sim.Permanent(island,1) for _ in range(3)]; q.hand=[counter]
+        stack=sim.magic_window(p,q,2,[])
+        self.assertEqual(sim.activate_magic(p,q,2,[],stack),0)
+        self.assertNotIn(token,p.board); self.assertTrue(p.board[0].tapped)
+        self.assertEqual(q.life,20); self.assertEqual(q.stack_counts["abilities_countered"],1)
+        self.assertTrue(all(land.tapped for land in q.board))
+
+    def test_earthbend_land_returns_tapped_after_death(self):
+        land=sim.Card("Forest","land",mana="G",basic_land=True)
+        bend=self.magic_card("Earthbending Lesson","Sorcery","Earthbend 2.")
+        deck=self.deck("mtg",[land]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        original=sim.Permanent(land,1); p.board=[original]
+        stack=sim.magic_window(p,q,2,[],False)
+        stack.push(p,q,bend,bend.abilities,spell=True); stack.run()
+        self.assertTrue(original.is_creature and original.has("haste")); self.assertEqual(original.power,2)
+        sim.send_to_graveyard(p,q,original,2,[]); self.assertFalse(p.board)
+        stack.run(); self.assertEqual(p.board[0].card,land); self.assertTrue(p.board[0].tapped); self.assertFalse(p.board[0].is_creature)
+
+    def test_magic_landfall_and_life_gain_trigger_chain(self):
+        land=sim.Card("Forest","land",mana="G",basic_land=True)
+        cultivate=self.magic_card("Cultivate","Sorcery","Search your library for up to two basic land cards, reveal those cards, put one onto the battlefield tapped and the other into your hand, then shuffle.")
+        omnath=self.magic_card("Omnath, Locus of Rage","Legendary Creature","Landfall — Whenever a land you control enters, create a 5/5 red and green Elemental creature token.",power="5",toughness="5")
+        ajani=self.magic_card("Ajani's Welcome","Enchantment","Whenever a creature you control enters, you gain 1 life.")
+        aerith=self.magic_card("Aerith Gainsborough","Creature","Whenever you gain life, put a +1/+1 counter on Aerith Gainsborough.",power="2",toughness="2")
+        deck=self.deck("mtg",[land]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        p.board=[sim.Permanent(omnath,0),sim.Permanent(ajani,0),sim.Permanent(aerith,0)]; p.hand=[cultivate]
+        stack=sim.magic_window(p,q,2,[],False); stack.push(p,q,cultivate,cultivate.abilities,spell=True); p.hand.remove(cultivate); stack.run()
+        self.assertTrue(any(x.card.token and x.card.power==5 for x in p.board))
+        self.assertEqual(p.board[2].counters,1)
+        self.assertEqual(p.combo_counts["ajani_aerith"],1)
+        self.assertEqual(p.combo_counts["cultivate_omnath"],1)
+
+    def test_gundam_impulse_upgrade_deploys_sword_without_paying_unit_cost(self):
+        upgrade,unknown,_=effects.gundam_abilities('【Activate･Main】②, return this Unit to the bottom of its owner\'s deck：Choose 1 Unit card with "Impulse Gundam" in its card name that is Lv.4 or higher from your trash. Deploy it.')
+        sword,remaining,_=effects.gundam_abilities('【Deploy】If you deploy this Unit from your trash, choose 1 enemy Unit that is Lv.3 or lower. Destroy it.')
+        self.assertFalse(unknown or remaining)
+        impulse=sim.Card("Impulse Gundam","unit",2,3,3,3,abilities=upgrade)
+        sword=sim.Card("Sword Impulse Gundam","unit",2,4,4,2,abilities=sword)
+        enemy=sim.Card("Enemy","unit",1,3,1,3)
+        deck=self.deck("gun",[enemy]*50); p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        p.board=[sim.Permanent(impulse,1)]; q.board=[sim.Permanent(enemy,1)]; p.resource=3; p.graveyard=[sword]
+        sim.activate_gundam(p,q,3,[])
+        self.assertEqual(p.resource_spent,2); self.assertEqual(p.library[-1],impulse)
+        self.assertEqual(p.board[0].card,sword); self.assertFalse(q.board)
+        self.assertEqual(p.combo_counts["impulse_sword"],1)
+
+    def test_gundam_alternate_command_pilot_matches_printed_name(self):
+        command=sim.compile_card("gun",{"name":"A Wind Against Fires","board":"Mainboard","card":{"type":"COMMAND","lv":5,"cost":1,"ap":1,"hp":2,"effect":"【Action】Choose 1 enemy Unit that is battling one of your Units that is Lv.5 or higher. It gets AP-3 during this battle.\n【Pilot】[Zechs Merquise]"}})
+        unit=sim.Card("Unit","unit",3,5,4,4,link="[zechs merquise]")
+        filler=sim.Card("Filler","unknown")
+        deck=self.deck("gun",[filler]*50); p=sim.prepare(deck,random.Random(1),True,False)
+        p.board=[sim.Permanent(unit,1)]; p.hand=[command]; p.resource=4
+        sim.gundam_turn(p,2,[])
+        self.assertTrue(p.board[0].linked); self.assertEqual(p.board[0].power,5)
+        self.assertEqual(p.combo_counts["command_pilot_link:Unit:A Wind Against Fires"],1)
+
+    def test_aura_attaches_and_leaves_when_enchanted_creature_dies(self):
+        land=sim.Card("Plains","land",mana="W")
+        aura=self.magic_card("Pacify","Enchantment — Aura","Enchant creature\nEnchanted creature can't attack or block.",cost="{W}")
+        creature=sim.Card("Creature","creature",power=3,health=3)
+        deck=self.deck("mtg",[land]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        p.board=[sim.Permanent(land,1)]; p.hand=[aura]; target=sim.Permanent(creature,1); q.board=[target]
+        stack=sim.magic_window(p,q,2,[],False)
+        slots,pay=sim.magic_payment(p,aura,2); stack.cast(p,q,aura,slots,pay); stack.run()
+        self.assertTrue(target.has("pacified")); self.assertFalse(sim.eligible_attackers(q,2))
+        sim.send_to_graveyard(q,p,target,2,[])
+        self.assertIn(aura,p.graveyard); self.assertFalse(any(x.card==aura for x in p.board))
+
     def test_mana_payment_uses_each_source_once(self):
         self.assertIsNone(sim.payment(("UW", "R"), sim.mana_cost("{U}{W}")))
         self.assertIsNone(sim.payment(("U", "U"), sim.mana_cost("{C}{U}")))
@@ -101,6 +231,15 @@ class MatchSimulatorTests(unittest.TestCase):
         self.assertEqual(opponent.life,0); self.assertEqual(player.life,39)
         self.assertFalse(player.limited)
         self.assertEqual(sum(player.effect_counts.values()),38)
+
+    def test_separate_life_triggers_do_not_count_as_reciprocal_combo(self):
+        a=sim.Card("Gain","permanent",abilities=(effects.Ability("opponent_loss","gain_from_loss"),))
+        b=sim.Card("Drain","permanent",abilities=(effects.Ability("life_gain","drain_from_gain"),))
+        deck=self.deck("mtg",[sim.Card("Island","land",mana="U")]*60)
+        p=sim.prepare(deck,random.Random(1),True,False); q=sim.prepare(deck,random.Random(2),False,False)
+        p.board=[sim.Permanent(a,1)]; sim.change_life(p,q,q,-1,[])
+        p.board=[sim.Permanent(b,2)]; sim.change_life(p,q,p,1,[])
+        self.assertFalse(p.combo_assembled); self.assertFalse(p.combo_triggered)
 
     def test_magic_draw_spell_and_two_mana_artifact(self):
         ring=sim.compile_card("mtg",{"name":"Mana Ring","board":"Main Deck","card":{"type_line":"Artifact","mana_cost":"{1}","oracle_text":"{T}: Add {C}{C}.","produced_mana":["C"]}})
