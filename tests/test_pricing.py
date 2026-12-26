@@ -126,6 +126,47 @@ class PricingTests(unittest.TestCase):
             report=pricing.refresh_prices(self.db,self.root,{"printing_id":ids["ST01-010_p4Foil"]},fetcher=Fetcher(responses))
         self.assertEqual(report["unavailable"],1)
         self.assertEqual(self.db.execute("SELECT market_price_minor FROM inventory WHERE collector_number='ST01-010_p4'").fetchone()[0],11490)
+        issue = self.db.execute("SELECT price_issue FROM inventory WHERE collector_number='ST01-010_p4'").fetchone()[0]
+        self.assertIn("producto de mercado único",issue)
+        freedom.pop()
+        with self.db:
+            pricing.refresh_prices(self.db,self.root,{"printing_id":ids["ST01-010_p4Foil"]},fetcher=Fetcher(responses))
+        self.assertIsNone(self.db.execute("SELECT price_issue FROM inventory WHERE collector_number='ST01-010_p4'").fetchone()[0])
+
+    def test_link_rare_tokens_and_premium_product_are_distinguished(self):
+        def product(name, number, rarity):
+            return {"name":name,"extendedData":[{"name":"Number","value":number},{"name":"Rarity","value":rarity}]}
+        match = pricing.GundamPrices.product_matches
+        linked={"cardNumber":"GD05-025","type":"UNIT","matched_print":{"rarity":"LKU+","isAltArt":True}}
+        card={"card_name":"Demi Barding","set_code":"GD05"}
+        self.assertTrue(match(product("Demi Barding (U+) (Link Rare)","GD05-025","U+"),card,linked))
+        self.assertFalse(match(product("Demi Barding (U+)","GD05-025","U+"),card,linked))
+        linked["matched_print"]["rarity"]="U+"
+        self.assertFalse(match(product("Demi Barding (U+) (Link Rare)","GD05-025","U+"),card,linked))
+        self.assertTrue(match(product("Demi Barding (U+)","GD05-025","U+"),card,linked))
+        self.assertTrue(match(product("Turn A Gundam (GD04-067)","GD04-067","Legend Rare"),
+                              {"card_name":"∀ Gundam","set_code":"GD04"},
+                              {"cardNumber":"GD04-067","type":"UNIT","matched_print":{"rarity":"LR","isAltArt":False}}))
+        self.assertTrue(match(product("Gundnode (T-026) Token","T-026","Common"),
+                              {"card_name":"Gundnode","set_code":"GD05"},
+                              {"cardNumber":"T-026","type":"UNIT TOKEN","matched_print":{"rarity":"C","isAltArt":False}}))
+        attrs={"cardNumber":"ST06-001","type":"UNIT","matched_print":{"rarity":"LR","isAltArt":False}}
+        premium={"card_name":"GQuuuuuuX (Omega Psycommu)","set_code":"PC02A"}
+        self.assertTrue(match(product("GQuuuuuuX (Omega Psycommu) (LR) (Premium Card Collection Gundam Assemble)","ST06-001","Legend Rare"),premium,attrs))
+        self.assertFalse(match(product("GQuuuuuuX (Omega Psycommu) (Premium Card Collection)","ST06-001","Legend Rare"),premium,attrs))
+
+    def test_sc01_foil_discrepancy_keeps_original_value_for_physical_review(self):
+        ids=self.import_cards([("gun","Guncannon","SC01","Deck Build Box Freedom Ascension","GD01-004_p3","Silver Foil")])
+        identifier=ids["GD01-004_p3Silver Foil"]
+        attrs={"cardNumber":"GD01-004","type":"UNIT","matched_print":{"cardId":"GD01-004_p3","rarity":"R","isAltArt":False}}
+        with self.db:
+            self.db.execute("INSERT INTO catalog_metadata(printing_id,provider,external_id,fetched_at,attributes_json) VALUES(?,?,?,?,?)",
+                            (identifier,"deckodex","GD01-004_p3",Fetcher.fetched_at,json.dumps(attrs)))
+            report=pricing.refresh_prices(self.db,self.root,{"game":"gun"},fetcher=Fetcher({}))
+        self.assertEqual(report["unavailable"],1)
+        row=self.db.execute("SELECT market_price_minor,price_source,price_issue FROM inventory").fetchone()
+        self.assertEqual(tuple(row)[:2],(500,"sorted"))
+        self.assertIn("SC01 son no foil",row["price_issue"])
 
 
 if __name__ == "__main__":

@@ -117,6 +117,7 @@
     <h3 id="price-card-name"></h3><p id="price-card-code" class="muted"></p>
     <div class="price-current"><small>Precio vigente por copia</small><strong id="price-current-value"></strong><span id="price-current-source" class="muted"></span></div>
     <p id="price-imported" class="muted"></p>
+    <p id="price-issue" class="validation-warnings" hidden></p>
     <button class="button secondary" id="price-fetch">↻ Consultar precio de mercado (USD)</button>
     <form id="price-form"><div class="commerce-fields two"><label>Precio manual por copia<input type="number" id="price-amount" min="0.01" step="0.01" required></label><label>Moneda<select id="price-currency" required><option value="">Selecciona</option><option>CLP</option><option>USD</option><option>EUR</option></select></label></div><p class="muted">La valoración se aplica a todas las copias de esta impresión.</p><div class="list-actions"><button type="submit" class="button primary" id="price-save">Guardar precio manual</button><button type="button" class="button secondary" id="price-restore">Restaurar precio de Sorted</button></div></form>
     <div id="price-error" class="error" role="alert"></div><h3>Historial de precios</h3><div id="price-history" class="price-history"></div>

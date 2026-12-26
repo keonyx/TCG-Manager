@@ -258,10 +258,11 @@ function renderActivity() {
   }).join("");
   const pending = catalogRows.filter(row=>row.catalog_status!=="matched");
   const priceJob = state.job.kind === "prices" && state.job.status === "complete" ? state.job.result : null;
+  const priceIssues = catalogRows.filter(row=>row.price_issue);
   $("activity-results").innerHTML = [
     ...(priceJob ? [activityBox("Última actualización de precios",event(dateLabel(priceJob.completed_at),
-      `${priceJob.updated} valoraciones registradas · ${priceJob.unchanged} sin cambios · ${priceJob.manual} manuales conservadas · ${priceJob.unavailable} sin coincidencia/precio · ${priceJob.errors} errores`) +
-      priceJob.issues.map(item=>event(`${item.name} · ${item.code}`,item.reason)).join(""))] : []),
+      `${priceJob.updated} valoraciones registradas · ${priceJob.unchanged} sin cambios · ${priceJob.manual} manuales conservadas · ${priceJob.unavailable} sin coincidencia/precio · ${priceJob.errors} errores`))] : []),
+    activityBox(`Precios pendientes de mercado (${priceIssues.length})`,priceIssues.map(row=>event(`${row.card_name} · ${row.set_code} ${row.collector_number}`,`${row.price_issue} · ${dateLabel(row.price_issue_at)}`)).join("")),
     activityBox("Importaciones de Sorted", state.imports.map(row => event(row.filename,
       `${dateLabel(row.imported_at)} · ${row.total_quantity} cartas · ${row.consolidated_rows} registros`)).join("")),
     activityBox("Catálogos externos", state.runs.map(row => event(dateLabel(row.completed_at || row.started_at),
@@ -596,6 +597,8 @@ async function openPriceEditor(identifier) {
   $("price-current-source").textContent = `${priceSourceName(row.price_source)} · ${dateLabel(row.price_updated_at)}`;
   const original = rows.map(item=>({...item,market_price_minor:item.imported_market_price_minor,currency:item.imported_currency}));
   $("price-imported").textContent = `Precio importado de Sorted · ${referencePrice(original)}`;
+  $("price-issue").hidden = !row.price_issue;
+  $("price-issue").textContent = row.price_issue ? `Última consulta de mercado · ${row.price_issue}` : "";
   const known = new Set(rows.map(item=>item.market_price_minor));
   $("price-currency").value = row.currency || "";
   $("price-amount").value = row.currency && known.size === 1 && row.market_price_minor != null ? row.market_price_minor / 100 : "";

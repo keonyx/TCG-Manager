@@ -10,6 +10,7 @@ INSERT OR IGNORE INTO schema_version VALUES (3);
 INSERT OR IGNORE INTO schema_version VALUES (4);
 INSERT OR IGNORE INTO schema_version VALUES (5);
 INSERT OR IGNORE INTO schema_version VALUES (6);
+INSERT OR IGNORE INTO schema_version VALUES (7);
 
 CREATE TABLE IF NOT EXISTS games (
   code TEXT PRIMARY KEY,
@@ -228,6 +229,13 @@ CREATE TABLE IF NOT EXISTS price_updates (
 );
 CREATE INDEX IF NOT EXISTS price_updates_printing ON price_updates(printing_id, id);
 
+CREATE TABLE IF NOT EXISTS price_sync_issues (
+  printing_id INTEGER PRIMARY KEY REFERENCES printings(id),
+  provider TEXT NOT NULL CHECK(provider IN ('scryfall','tcgcsv')),
+  reason TEXT NOT NULL,
+  checked_at TEXT NOT NULL
+);
+
 CREATE VIEW IF NOT EXISTS current_price_updates AS
   SELECT p.* FROM price_updates p
   WHERE p.id=(SELECT MAX(x.id) FROM price_updates x WHERE x.printing_id=p.printing_id);
@@ -287,11 +295,13 @@ CREATE VIEW inventory AS
            ) THEN h.effective_price * h.quantity
          END AS market_total_minor,
          h.market_price_minor AS imported_market_price_minor, h.market_status AS imported_market_status,
-         h.imported_currency, h.price_source, h.price_updated_at, h.source_url AS price_source_url
+         h.imported_currency, h.price_source, h.price_updated_at, h.source_url AS price_source_url,
+         issue.reason AS price_issue, issue.checked_at AS price_issue_at
   FROM valuation h
   JOIN locations l ON l.id = h.location_id
   JOIN printings p ON p.id = h.printing_id
   JOIN cards c ON c.id = p.card_id
+  LEFT JOIN price_sync_issues issue ON issue.printing_id=p.id
   WHERE h.quantity > 0;
 
 CREATE VIEW IF NOT EXISTS decks AS

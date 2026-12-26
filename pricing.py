@@ -18,8 +18,8 @@ GUNDAM_FINISHES = {"normal": "normal", "foil": "holofoil", "silver foil": "holof
 
 def market_name(value):
     # TCGplayer omits accents and uses ASCII Roman numeral spellings for several names.
-    text = unicodedata.normalize("NFKD", str(value or "")).casefold().replace("’", "'").replace("ξ", "xi")
-    return "".join(c for c in text if not unicodedata.combining(c)).strip()
+    text = unicodedata.normalize("NFKD", str(value or "")).casefold().replace("’", "'").replace("ξ", "xi").replace("∀", "turn a")
+    return "".join(c for c in text if not unicodedata.combining(c) and unicodedata.category(c) != "Cf").strip()
 
 
 def minor_amount(value, currency):
@@ -110,15 +110,20 @@ class GundamPrices:
             raise catalog.ProviderUnavailable("TCGCSV devolvió una colección de datos inválida.")
         return payload["results"]
 
-    def group(self, printing):
+    def group(self, printing, attributes):
         if self.groups is None:
             try:
                 self.groups = self.fetch("groups")
             except catalog.NotFound as error:
                 raise catalog.ProviderUnavailable(str(error)) from error
         code = catalog.normalized(printing["set_code"])
+        card_type = catalog.normalized(attributes.get("type"))
         if code == "beta":
             code = "gd01_b"
+        elif code == "pc02a":
+            code = "exrp" if card_type == "ex resource" else "gcg-pr"
+        elif code == "sc01" and card_type == "ex base":
+            code = "exbp"
         groups = [group for group in self.groups if catalog.normalized(group.get("abbreviation")) == code]
         if not groups:
             name = catalog.normalized(printing["set_name"])
@@ -133,14 +138,40 @@ class GundamPrices:
         physical = attributes["matched_print"]
         rarity = data.get("rarity", "")
         expected = catalog.normalized(physical.get("rarity"))
-        if not expected or RARITIES.get(rarity, rarity) != expected:
-            return False
         if data.get("number") != catalog.normalized(attributes.get("cardNumber")):
             return False
         original_name = market_name(printing["card_name"])
         product_name = market_name(product.get("name"))
         # The market appends the exact card number when several cards have the same name.
         product_name = re.sub(r"\s*\(" + re.escape(market_name(attributes["cardNumber"])) + r"\)", "", product_name).strip()
+        # Link Rare variants have a separate Deckodex rarity but TCGplayer records
+        # the base parallel rarity and marks the Link Rare explicitly in the name.
+        link_rare = expected.startswith("lk")
+        if link_rare != product_name.endswith(" (link rare)"):
+            return False
+        if link_rare:
+            expected = expected[2:]
+            product_name = product_name.removesuffix(" (link rare)")
+        if not expected or RARITIES.get(rarity, rarity) != expected:
+            return False
+        code = catalog.normalized(printing["set_code"])
+        kind = catalog.normalized(attributes.get("type"))
+        if code == "pc02a":
+            # TCGplayer lists this product's singles under the promo and EX Resource groups.
+            # Require the verified product label, never a generic Premium Collection listing.
+            suffix = " (premium card collection gundam assemble - pc02a)" if kind == "ex resource" else " (premium card collection gundam assemble)"
+            if not product_name.endswith(suffix):
+                return False
+            product_name = product_name.removesuffix(suffix)
+            if expected == "lr":
+                product_name = product_name.removesuffix(" (lr)")
+        elif code == "sc01" and kind == "ex base":
+            suffix = " (gd05 freedom ascension deck build box)"
+            if not product_name.endswith(suffix):
+                return False
+            product_name = product_name.removesuffix(suffix)
+        elif kind == "unit token":
+            product_name = product_name.removesuffix(" token")
         if physical.get("isAltArt"):
             return "+" in expected and product_name.startswith(original_name + " (")
         return product_name == original_name
@@ -156,7 +187,10 @@ class GundamPrices:
         finish = GUNDAM_FINISHES.get(catalog.normalized(printing["finish"]))
         if not finish:
             raise catalog.NotFound("Acabado Gundam sin equivalencia de precio comprobada.")
-        group_id = self.group(printing)
+        if (catalog.normalized(printing["set_code"]) == "sc01" and catalog.normalized(attributes.get("type")) in {"unit", "pilot", "command", "base"}
+                and finish != "normal"):
+            raise catalog.NotFound("Bandai confirma que las reimpresiones SC01 son no foil; Sorted indica foil. Verifica la carta física antes de valorar.")
+        group_id = self.group(printing, attributes)
         if group_id in self.group_errors:
             raise catalog.NotFound(self.group_errors[group_id])
         if group_id not in self.group_data:
@@ -174,7 +208,9 @@ class GundamPrices:
         product_id = matches[0]["productId"]
         values = [price for price in prices if price.get("productId") == product_id and catalog.normalized(price.get("subTypeName")) == finish]
         if len(values) != 1:
-            raise catalog.NotFound("El producto no tiene un precio único para este acabado.")
+            available = [str(p.get("subTypeName")) for p in prices if p.get("productId") == product_id and p.get("marketPrice") is not None]
+            details = f" Mercado: {', '.join(available)}; registro: {printing['finish']}." if available else ""
+            raise catalog.NotFound("El producto no tiene un precio único para este acabado." + details)
         try:
             amount = minor_amount(values[0].get("marketPrice"), "USD")
         except ValueError as error:
@@ -242,11 +278,15 @@ def refresh_prices(db, cache_dir, data, fetcher=None, progress=None):
             else:
                 amount, observed, url = gundam.price(printing)
             changed = record(db, printing["id"], provider, amount, "USD", observed, url)
+            db.execute("DELETE FROM price_sync_issues WHERE printing_id=?", (printing["id"],))
             result["updated" if changed else "unchanged"] += 1
         except (catalog.CatalogError, ValueError) as error:
             if isinstance(error, catalog.ProviderUnavailable):
                 unavailable[provider] = str(error)
             result["unavailable" if isinstance(error, catalog.NotFound) else "errors"] += 1
+            db.execute("INSERT INTO price_sync_issues(printing_id,provider,reason,checked_at) VALUES(?,?,?,?) "
+                       "ON CONFLICT(printing_id) DO UPDATE SET provider=excluded.provider,reason=excluded.reason,checked_at=excluded.checked_at",
+                       (printing["id"], provider, str(error), tcg.utc_now()))
             if len(result["issues"]) < 150:
                 result["issues"].append({"printing_id": printing["id"], "name": printing["card_name"], "code": printing["collector_number"], "reason": str(error)})
         if progress and (index % 20 == 0 or index == len(eligible)):
