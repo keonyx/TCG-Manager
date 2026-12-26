@@ -36,7 +36,7 @@ class GuiTests(unittest.TestCase):
         with urlopen(self.url + "/api/state", timeout=5) as response:
             return json.load(response)
 
-    def import_request(self, token, full=True, quantity=2, origin=None):
+    def import_request(self, token, full=True, quantity=2, origin=None, folder=False, reconcile_ids=None):
         row = dict.fromkeys(tcg.FIELDS, "")
         row.update({"List Type": "Deck", "List Name": "Test Commander",
                     "Collection": "mtg", "Format": "Commander", "Board": "Commander",
@@ -44,6 +44,8 @@ class GuiTests(unittest.TestCase):
                     "Set Name": "Test", "Card Number": "7", "Printing": "Normal",
                     "Condition": "Near Mint", "Language": "en", "Rarity": "rare",
                     tcg.MARKET: "1.20"})
+        if folder:
+            row.update({"List Type":"Folder", "List Name":"Test Venta", "Format":"", "Board":""})
         buffer = io.StringIO(newline="")
         writer = csv.DictWriter(buffer, fieldnames=sorted(tcg.FIELDS))
         writer.writeheader()
@@ -51,6 +53,8 @@ class GuiTests(unittest.TestCase):
         headers = {"X-TCG-Token": token, "X-Filename": "test.csv",
                    "X-Full-Snapshot": "yes" if full else "no",
                    "Origin": origin or self.url, "Content-Type": "application/octet-stream"}
+        if reconcile_ids is not None:
+            headers["X-Commerce-Reconcile"] = json.dumps(reconcile_ids)
         return Request(self.url + "/api/import", data=buffer.getvalue().encode(),
                        headers=headers, method="POST")
 
@@ -125,6 +129,64 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(sum(row["quantity"] for row in rows), 2)
         self.assertEqual(next(row["quantity"] for row in rows if row["location"]=="Local"), 1)
         self.assertEqual(next(row["quantity"] for row in rows if row["location"]=="Test Commander"), 1)
+
+    def test_sale_api_retry_and_reconciliation(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token, folder=True, quantity=5), timeout=5):
+            pass
+        stock_key = self.get_state()["rows"][0]["stock_key"]
+        data = {"request_id":"sale-test", "kind":"sale", "currency":"CLP",
+                "outgoing":[{"stock_key":stock_key,"quantity":2,"unit_value":"1500"}]}
+
+        def request(secret=token):
+            return Request(self.url + "/api/commerce", data=json.dumps(data).encode(),
+                           headers={"X-TCG-Token":secret,"Content-Type":"application/json"}, method="POST")
+
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request("invalid"), timeout=5)
+        self.assertEqual(error.exception.code, 403)
+        with urlopen(request(), timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual(result["cash_minor"], 300000)
+        with urlopen(request(), timeout=5) as response:
+            self.assertEqual(json.load(response), result)
+        state = self.get_state()
+        self.assertEqual(state["rows"][0]["quantity"], 3)
+        self.assertEqual(len(state["operations"]), 1)
+        with self.assertRaises(HTTPError) as error:
+            urlopen(self.import_request(token, folder=True, quantity=3), timeout=5)
+        self.assertEqual(error.exception.code, 400)
+        with urlopen(self.import_request(token, folder=True, quantity=3, reconcile_ids=[result["id"]]), timeout=5) as response:
+            snapshot = json.load(response)
+        state = self.get_state()
+        self.assertEqual(state["rows"][0]["quantity"], 3)
+        self.assertEqual(state["operations"][0]["reconciled_import_id"], snapshot["import_id"])
+
+    def test_trade_api_receipt_and_void(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token, folder=True, quantity=5), timeout=5):
+            pass
+
+        def post(path, data):
+            request = Request(self.url + path, data=json.dumps(data).encode(),
+                              headers={"X-TCG-Token":token,"Content-Type":"application/json"}, method="POST")
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        result = post("/api/commerce", {"request_id":"trade-test", "kind":"trade", "currency":"USD",
+                      "outgoing":[{"stock_key":self.get_state()["rows"][0]["stock_key"],"quantity":1}],
+                      "incoming":[{"game":"gun","card_name":"Test Gundam","set_code":"GD99",
+                                   "collector_number":"GD99-001","finish":"Normal","language":"en",
+                                   "condition":"NearMint","quantity":2}], "cash_adjustment":"-2.50"})
+        self.assertEqual(result["cash_minor"], -250)
+        state = self.get_state()
+        self.assertEqual(sum(row["quantity"] for row in state["rows"]), 6)
+        self.assertEqual(next(row for row in state["rows"] if row["game"]=="gun")["catalog_status"], "unsynced")
+        post("/api/commerce/void", {"id":result["id"]})
+        state = self.get_state()
+        self.assertEqual(len(state["rows"]), 1)
+        self.assertEqual(state["rows"][0]["quantity"], 5)
+        self.assertIsNotNone(state["operations"][0]["voided_at"])
 
 
 if __name__ == "__main__":

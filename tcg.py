@@ -16,7 +16,7 @@ import unicodedata
 
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.4.0-dev"
+VERSION = "0.4.0"
 GAMES = {"mtg", "gun"}
 MARKET = "Current Price (tcgplayer_marketsellprice)"
 FIELDS = {

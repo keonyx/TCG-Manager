@@ -1,10 +1,11 @@
 # Changelog
 
-## 0.4.0-dev
+## 0.4.0 — 2026-12-25
 
 - Registro de ventas e intercambios con múltiples impresiones de Magic y Gundam, cantidades, contacto, notas, precios y diferencia monetaria.
 - Ajustes de inventario transaccionales, registro de cartas recibidas (incluidas impresiones nuevas) y anulación de operaciones pendientes con control de stock.
 - Historial comercial y conciliación explícita de operaciones con nuevas instantáneas de Sorted.
+- Migración verificada desde 0.3.0 a SQLite esquema 4. Conservación de 6.033 cartas, 10 decks, 6 carpetas y 2.335 impresiones verificadas, con 3 pendientes de revisión física.
 
 ## 0.3.0 — 2026-12-25
 
