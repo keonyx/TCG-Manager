@@ -177,6 +177,13 @@ def move_cards(db, data):
             raise ValueError("Selecciona una sección válida del deck.")
     if row["location_key"] == target["key"] and row["board"] == board:
         raise ValueError("La carta ya está en esa ubicación y sección.")
+    apply_move(db, row, target, quantity, board)
+    return {"quantity": quantity, "destination": target["name"]}
+
+
+def apply_move(db, row, target, quantity, board):
+    """Persist a move after the caller has checked stock, destination and section."""
+    origin = source_key(row)
     if row["move_id"] is not None:
         if quantity == row["quantity"]:
             db.execute("DELETE FROM local_moves WHERE id=?", (row["move_id"],))
@@ -201,7 +208,6 @@ def move_cards(db, data):
                 "target_list_id,target_location_id,target_board,quantity) VALUES (?,?,?,?,?,?,?,?)",
                 (*origin, *destination, quantity),
             )
-    return {"quantity": quantity, "destination": target["name"]}
 
 
 def resolve_conflict(db, data):

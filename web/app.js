@@ -24,7 +24,7 @@ const safeUrl = value => {
   try { const url = new URL(value); return url.protocol === "https:" ? url.href : ""; }
   catch { return ""; }
 };
-let state = {rows:[], lists:[], conflicts:[], imports:[], warnings:[], reviews:[], runs:[], operations:[], job:{status:"idle"}};
+let state = {rows:[], lists:[], conflicts:[], imports:[], warnings:[], reviews:[], runs:[], operations:[], deck_plans:[], job:{status:"idle"}};
 let page = "collection", activeGame = "all", view = "table", selectedDeck = null, selectedFolder = null, pollTimer;
 let editingList = null, listKind = "Folder", moveContext = {};
 let collectionPage = 0;
@@ -254,15 +254,16 @@ function render() {
   renderFolders();
   renderActivity();
   renderCommerce();
+  renderBuilderSaved();
   $("sync-button").disabled = state.job.status === "running";
   $("sync-button").textContent = state.job.status === "running" ? "↻ Sincronizando…" : "↻ Sincronizar";
 }
 
 function setPage(next) {
   page = next;
-  ["collection","folders","decks","activity","commerce"].forEach(name => $(name + "-page").hidden = name !== page);
+  ["collection","folders","decks","activity","commerce","builder"].forEach(name => $(name + "-page").hidden = name !== page);
   document.querySelectorAll("[data-page]").forEach(button => button.classList.toggle("active",button.dataset.page === page));
-  $("breadcrumb").textContent = {collection:"Colección",folders:"Carpetas",decks:"Mis decks",activity:"Actividad",commerce:"Ventas e intercambios"}[page];
+  $("breadcrumb").textContent = {collection:"Colección",folders:"Carpetas",decks:"Mis decks",activity:"Actividad",commerce:"Ventas e intercambios",builder:"Deck Builder"}[page];
 }
 
 function setGame(game) {
@@ -291,9 +292,159 @@ async function api(path, options = {}) {
 async function reload() {
   state = await api("/api/state");
   state.operations ??= [];
+  state.deck_plans ??= [];
   render();
   if (state.conflicts.length) notice(`${state.conflicts.length} asignaciones requieren revisión. Consulta Actividad.`,true);
 }
+
+let builderMode = "local", builderReport = null, builderBusy = false;
+
+const builderFormats = {mtg:[["mtg_commander","Commander"],["mtg_standard","Standard"],["mtg_modern","Modern"],["mtg_pioneer","Pioneer"],["mtg_pauper","Pauper"]],
+  gun:[["gun_standard","Standard"],["gun_bo3","Best of Three"]]};
+const builderColorNames = {W:"Blanco",U:"Azul",B:"Negro",R:"Rojo",G:"Verde",Blue:"Azul",Green:"Verde",Red:"Rojo",White:"Blanco",Purple:"Morado",Black:"Negro"};
+const builderGame = () => $("builder-game").value;
+const builderFormat = () => $("builder-format").value;
+
+function updateBuilderCommander() {
+  const commander=builderGame()==="mtg" && builderFormat()==="mtg_commander";
+  $("builder-commander-field").hidden=!commander;
+  $("builder-commander").placeholder=builderMode==="local"?"Automático o nombre exacto":"Nombre si la lista no trae Commander";
+  $("builder-commander-help").textContent=builderMode==="local"?"Deja vacío para una recomendación automática.":"Si la lista no tiene sección Commander, escribe el nombre exacto del comandante. Separa dos nombres con |.";
+  const eligible=state.rows.filter(row=>row.game==="mtg" && row.status!=="deck" && row.catalog_status==="matched" && (/Legendary.*Creature|Legendary.*Vehicle|Legendary.*Spacecraft/.test(row.card_type||"") || (row.rules_text||"").toLowerCase().includes("can be your commander")));
+  $("builder-commander-options").innerHTML=[...new Set(eligible.map(row=>row.card_name))].sort().map(name=>`<option value="${esc(name)}"></option>`).join("");
+}
+
+function updateBuilderGame() {
+  const game=builderGame(), old=builderFormat();
+  $("builder-format").innerHTML=builderFormats[game].map(([value,label])=>`<option value="${value}">${label}</option>`).join("");
+  if(builderFormats[game].some(([key])=>key===old)) $("builder-format").value=old;
+  const colors=game==="mtg"?["W","U","B","R","G"]:["Blue","Green","Red","White","Purple","Black"];
+  $("builder-colors").innerHTML=colors.map(color=>`<label class="builder-color"><input type="checkbox" value="${color}"> <span>${builderColorNames[color]}</span></label>`).join("");
+  $("builder-commander").value="";
+  updateBuilderCommander();
+}
+
+function setBuilderMode(mode) {
+  builderMode=mode;
+  const local=mode==="local";
+  document.querySelectorAll("[data-builder-mode]").forEach(button=>button.classList.toggle("active",button.dataset.builderMode===mode));
+  ["builder-strategy-field","builder-theme-field","builder-color-field"].forEach(id=>$(id).hidden=!local);
+  $("builder-published-field").hidden=local;
+  $("builder-run").textContent=local?"Generar recomendación":"Analizar deck publicado";
+  updateBuilderCommander();
+}
+
+function renderBuilderSaved() {
+  const previous=$("builder-saved").value;
+  const plans=state.deck_plans||[];
+  $("builder-saved").innerHTML=plans.length?plans.map(plan=>`<option value="${plan.id}">${esc(plan.name)} · ${gameName(plan.game)} · ${esc(formatName(plan.format))}${plan.target_list_id?" · Construido":""}</option>`).join(""):'<option value="">Todavía no hay planes</option>';
+  if(plans.some(plan=>String(plan.id)===previous)) $("builder-saved").value=previous;
+  $("builder-load").disabled=!plans.length||builderBusy;
+  updateBuilderCommander();
+}
+
+function renderBuilderReport() {
+  if(!builderReport) { $("builder-result").hidden=true; return; }
+  const report=builderReport, totals=report.totals, validation=report.validation;
+  $("builder-result").hidden=false;
+  $("builder-result-title").textContent=report.name|| (report.source==="local"?"Recomendación local":"Deck publicado");
+  $("builder-result-summary").textContent=`${gameName(report.game)} · ${formatName(report.format)} · ${report.plan_id?`Plan #${report.plan_id}`:"Sin guardar"}${report.target_list_id?" · Vinculado a un deck físico":""}`;
+  $("builder-name").value=report.name||$("builder-name").value;
+  $("builder-name").disabled=Boolean(report.plan_id);
+  $("builder-result-tag").innerHTML=validationBadge(validation);
+  $("builder-metrics").innerHTML=[
+    metric("Objetivo", "▤",totals.quantity,"Cartas de la lista"),
+    metric("Pueden asignarse", "✓",totals.free,`${totals.assigned} ya en el deck físico`),
+    metric("Ocupadas o bloqueadas", "↔",totals.reserved,"En decks o asignaciones pendientes"),
+    metric("Faltan en colección", "＋",totals.missing,totals.unresolved?`${totals.unresolved} sin identificar`:"Copias para completar")
+  ].join("");
+  const issues=(items,css)=>items.length?`<ul class="${css}">${items.map(item=>`<li>${esc(item)}</li>`).join("")}</ul>`:"";
+  $("builder-validation").innerHTML=`<div class="validation-panel builder-validation"><div class="validation-heading"><h3>Reglas del plan completo</h3>${validationBadge(validation)}</div>
+    ${validation.colors.length?`<p>Colores: ${esc(validation.colors.map(color=>builderColorNames[color]||color).join(" · "))}</p>`:""}
+    ${issues(validation.errors,"validation-errors")}${issues(validation.warnings,"validation-warnings")}
+    ${validation.status==="valid"?'<p>El objetivo cumple las comprobaciones de construcción. Revisa la disponibilidad de copias antes de asignarlas.</p>':""}
+    <small class="muted">${Object.entries(report.counts).map(([kind,count])=>`${esc(kind)} ${count}`).join(" · ")}</small>
+    <p class="muted">Catálogo: ${esc(dateLabel(validation.catalog_as_of))} · ${validation.sources.map((url,index)=>`<a href="${esc(safeUrl(url))}" target="_blank" rel="noreferrer">${index===0?"Reglas oficiales":"Restricciones"} ↗</a>`).join(" · ")}</p></div>`;
+  $("builder-notes").innerHTML=report.notes.length?`<ul class="builder-notes">${report.notes.map(note=>`<li>${esc(note)}</li>`).join("")}</ul>`:"";
+  $("builder-save").disabled=Boolean(report.plan_id)||builderBusy;
+  $("builder-save").textContent=report.plan_id?"Plan guardado":"Guardar plan";
+  $("builder-build").disabled=!totals.free||builderBusy;
+  $("builder-build").textContent=report.target_list_id?`Asignar ${totals.free} copias adicionales`:`Construir con ${totals.free} copias libres`;
+  renderBuilderRows();
+}
+
+function renderBuilderRows() {
+  if(!builderReport) return;
+  const results=builderReport.results.filter(item=>!$("builder-only-missing").checked||item.reserved||item.missing||item.unresolved);
+  $("builder-rows").innerHTML=results.length?`<div class="table-scroll"><table><thead><tr><th>Carta</th><th>Sección</th><th>Objetivo</th><th>Ya en deck</th><th>Libres</th><th>Ocupadas</th><th>Faltan</th><th>Catálogo</th></tr></thead><tbody>${results.map(item=>`<tr><td><strong class="card-name">${esc(item.display_name)}</strong><div class="card-subtitle">${esc([item.display_number,item.type].filter(Boolean).join(" · "))}</div></td><td>${esc(item.board)}</td><td>${item.quantity}</td><td>${item.assigned}</td><td class="number">${item.free}</td><td>${item.reserved?`<span class="badge warning">${item.reserved}</span>`:"0"}</td><td>${item.unresolved?`<span class="badge warning">Identificar ${item.unresolved}</span>`:item.missing?`<span class="badge validation-invalid">${item.missing}</span>`:"0"}</td><td><a href="${esc(safeUrl(item.link))}" target="_blank" rel="noreferrer">Ver ↗</a></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">Sin cartas pendientes en esta selección.</div>';
+}
+
+async function runBuilder(callback) {
+  if(builderBusy) return;
+  builderBusy=true;
+  $("builder-run").disabled=$("builder-load").disabled=$("builder-save").disabled=$("builder-build").disabled=true;
+  $("builder-progress").textContent="Analizando inventario y reglas…";
+  $("builder-error").textContent=$("builder-action-error").textContent="";
+  try { await callback(); }
+  catch(error) { $("builder-error").textContent=error.message; $("builder-action-error").textContent=error.message; }
+  finally { builderBusy=false; $("builder-run").disabled=false; $("builder-progress").textContent=""; renderBuilderSaved(); renderBuilderReport(); }
+}
+
+$("builder-game").addEventListener("change",updateBuilderGame);
+$("builder-format").addEventListener("change",updateBuilderCommander);
+document.querySelectorAll("[data-builder-mode]").forEach(button=>button.addEventListener("click",()=>setBuilderMode(button.dataset.builderMode)));
+$("builder-source-url").addEventListener("input",()=>{
+  const url=safeUrl($("builder-source-url").value); $("builder-open-source").hidden=!url; if(url) $("builder-open-source").href=url;
+});
+$("builder-run").addEventListener("click",()=>runBuilder(async()=>{
+  const base={game:builderGame(),format:builderFormat(),commander:$("builder-commander-field").hidden?"":$("builder-commander").value};
+  const local=builderMode==="local";
+  builderReport=await postJson(local?"/api/builder/recommend":"/api/builder/analyse",local?{...base,strategy:$("builder-strategy").value,theme:$("builder-theme").value,colors:[...$("builder-colors").querySelectorAll(":checked")].map(input=>input.value)}:{...base,text:$("builder-deck-text").value,source_url:$("builder-source-url").value});
+  $("builder-name").value="";
+  $("builder-only-missing").checked=false;
+}));
+$("builder-load").addEventListener("click",()=>runBuilder(async()=>{
+  builderReport=await postJson("/api/builder/load",{id:Number($("builder-saved").value)});
+  $("builder-game").value=builderReport.game;updateBuilderGame();$("builder-format").value=builderReport.format;setBuilderMode(builderReport.source);
+  $("builder-only-missing").checked=false;
+}));
+async function ensureSavedPlan() {
+  if(builderReport.plan_id) return builderReport.plan_id;
+  const name=$("builder-name").value.trim();
+  if(!name) throw new Error("Introduce un nombre para guardar el plan.");
+  const result=await postJson("/api/builder/save",{name,game:builderReport.game,format:builderReport.format,source:builderReport.source,source_url:builderReport.source_url,lines:builderReport.lines,notes:builderReport.plan_notes});
+  builderReport.plan_id=result.id;builderReport.name=name;
+  await reload();
+  $("builder-saved").value=String(result.id);
+  return result.id;
+}
+$("builder-save").addEventListener("click",()=>runBuilder(async()=>{await ensureSavedPlan();notice("Plan guardado. Puedes volver a analizarlo con el inventario actualizado.");}));
+$("builder-build").addEventListener("click",()=>runBuilder(async()=>{
+  const id=await ensureSavedPlan();
+  const result=await postJson("/api/builder/build",{id});
+  await reload();
+  builderReport=await postJson("/api/builder/load",{id});
+  selectedDeck=result.deck_key;
+  renderDecks();
+  notice(`${result.quantity} cartas asignadas al deck físico. El objetivo y los faltantes quedan guardados.`);
+}));
+$("builder-only-missing").addEventListener("change",renderBuilderRows);
+function builderListText(missing) {
+  const headings=new Map();
+  for(const item of builderReport.results) {
+    const qty=missing?item.missing:item.quantity;
+    if(!qty) continue;
+    const line=`${qty} ${builderReport.game==="gun"&&item.display_number?`${item.display_number} `:""}${item.display_name}`;
+    if(!headings.has(item.board)) headings.set(item.board,[]);
+    headings.get(item.board).push(line);
+  }
+  return [...headings].map(([board,lines])=>`${board}\n${lines.join("\n")}`).join("\n\n");
+}
+[["builder-copy-list",false],["builder-copy-missing",true]].forEach(([id,missing])=>$(id).addEventListener("click",async()=>{
+  try { const text=builderListText(missing); if(!text) throw new Error("No hay cartas faltantes confirmadas."); await navigator.clipboard.writeText(text);notice(missing?"Lista de faltantes copiada.":"Decklist copiada."); }
+  catch(error) { $("builder-action-error").textContent=error.message; }
+}));
+updateBuilderGame();
 
 function postJson(path, data) {
   return api(path,{method:"POST",headers:{"Content-Type":"application/json","X-TCG-Token":state.token},

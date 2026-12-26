@@ -17,6 +17,7 @@ import webbrowser
 
 import catalog
 import commerce
+import deck_builder
 import deck_validation
 import organizer
 import tcg
@@ -63,10 +64,11 @@ class Application:
             reviews = query_rows(db, "SELECT * FROM review_notes WHERE status='open' ORDER BY id")
             runs = query_rows(db, "SELECT * FROM catalog_sync_runs ORDER BY id DESC LIMIT 10")
             operations = commerce.history(db)
+            plans = deck_builder.plans(db)
         return {"version": tcg.VERSION, "token": self.token, "rows": rows,
                 "imports": imports, "warnings": warnings, "reviews": reviews,
                 "runs": runs, "job": job, "lists": lists, "conflicts": conflicts,
-                "validations": validations, "operations": operations}
+                "validations": validations, "operations": operations, "deck_plans": plans}
 
     def organize(self, operation, data):
         if not self.write_lock.acquire(blocking=False):
@@ -77,6 +79,11 @@ class Application:
                 return operation(db, data)
         finally:
             self.write_lock.release()
+
+    def builder_query(self, operation, data):
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            return operation(db, data, self.db_path.parent / "cache")
 
     def import_csv(self, name, raw, currency, reconcile_ids=None):
         if not self.write_lock.acquire(blocking=False):
@@ -200,7 +207,19 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/sync":
                 app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
                 self.send_json(202, {"status": "running"})
-            elif path in ("/api/lists", "/api/move", "/api/resolve", "/api/commerce", "/api/commerce/void"):
+            elif path in ("/api/builder/recommend", "/api/builder/analyse", "/api/builder/load"):
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 250000:
+                    raise ValueError("Solicitud de Deck Builder inválida.")
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("Solicitud de Deck Builder inválida.")
+                operation = {"/api/builder/recommend":deck_builder.recommend,
+                             "/api/builder/analyse":deck_builder.published,
+                             "/api/builder/load":deck_builder.load_plan}[path]
+                self.send_json(200, app.builder_query(operation, data))
+            elif path in ("/api/lists", "/api/move", "/api/resolve", "/api/commerce", "/api/commerce/void",
+                          "/api/builder/save", "/api/builder/build"):
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 100000:
                     raise ValueError("Solicitud de organización inválida.")
@@ -211,7 +230,9 @@ class Handler(BaseHTTPRequestHandler):
                               "/api/move": organizer.move_cards,
                               "/api/resolve": organizer.resolve_conflict,
                               "/api/commerce": commerce.register,
-                              "/api/commerce/void": commerce.void}
+                              "/api/commerce/void": commerce.void,
+                              "/api/builder/save":deck_builder.save_plan,
+                              "/api/builder/build":lambda db, data:deck_builder.build_plan(db, data, app.db_path.parent / "cache")}
                 self.send_json(200, app.organize(operations[path], data))
             else:
                 self.send_json(404, {"error": "Ruta no encontrada."})

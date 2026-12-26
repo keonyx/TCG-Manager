@@ -1,4 +1,4 @@
-# TCG Manager v0.4.0
+# TCG Manager v0.5.0-dev
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
@@ -45,6 +45,15 @@ Sorted aporta las cantidades físicas y las ubicaciones originales de cada insta
 - Registra un contacto y una nota opcionales. La operación se guarda de forma transaccional, actualiza las existencias y queda en el historial con su fecha, detalle, dinero neto y estado de conciliación. Los importes se conservan en su moneda original.
 - Se pueden anular operaciones pendientes si sus copias siguen disponibles para revertir el ajuste. Si una carta recibida está asignada a otra lista, devuélvela a su origen antes de anular cuando sea necesario.
 - Al importar otro CSV completo, marca cuáles operaciones comerciales ya están reflejadas en Sorted. Las demás conservan su ajuste local. La conciliación se aplica con la nueva instantánea y se rechazan las combinaciones que dejarían cantidades negativas. En la CLI se pueden usar `--reconcile-operation ID` (repetible) o `--keep-commerce`.
+
+### Deck Builder inteligente
+
+En **Deck Builder** selecciona Magic o Gundam, el formato y uno de estos modos.
+
+- **Solo mi colección.** El motor local propone cartas verificadas y libres mediante reglas y puntuaciones reproducibles para colores, curva de maná o nivel, estrategia y temática. En Commander puedes indicar un comandante disponible o elegir automáticamente. Para Gundam se favorecen los vínculos entre unidades y pilotos e incluye el requisito de diez recursos. Cuando falta stock, se muestra la estructura parcial y las necesidades de recursos.
+- **Deck publicado.** Pega una lista de texto de Moxfield, MTGGoldfish, Limitless u otra fuente. Una URL pública de MTGGoldfish también permite obtener su exportación directa, cuando el sitio está accesible. En Moxfield el flujo utiliza su opción Export / Copy as text. Las listas de Gundam se comparan por número base; si un nombre es ambiguo, indica el número exacto. En Magic se agrupan las impresiones por identidad de carta. Si un mazo Commander exportado carece de sección de comandante, indica su nombre y el motor lo ubicará en la zona correspondiente.
+- La comparación distingue copias ya asignadas al deck objetivo, copias libres, copias ocupadas en otros decks y faltantes físicos. Las fichas de cartas ausentes se consultan en los catálogos locales sincronizados cuando están disponibles. Cada fila incluye un enlace de consulta. Copia la decklist o la lista de faltantes desde sus respectivos botones.
+- Guarda un plan con un nombre propio y vuelve a abrirlo para recalcular las existencias. **Construir con copias libres** crea un deck físico y asigna las copias disponibles, conservando las necesidades pendientes en el plan. Abrirlo después de conseguir cartas y asignar copias adicionales respeta las asignaciones existentes. Los objetivos se validan con el motor de reglas del formato y la disponibilidad se informa por separado.
 
 ### Línea de comandos
 
@@ -99,5 +108,5 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 - **0.2.0:** integración de Scryfall y Deckodex para enriquecer el catálogo.
 - **0.3.0:** interfaz gráfica local, organización por carpetas, agrupación de cartas, edición y validación de decks.
 - **0.4.0:** ventas e intercambios, historial comercial y conciliación del inventario.
-- **0.5.0:** Deck Builder inteligente.
+- **0.5.0-dev:** Deck Builder inteligente en desarrollo.
 

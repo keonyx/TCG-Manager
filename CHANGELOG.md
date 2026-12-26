@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0-dev
+
+- Motor de recomendación local para Magic y Gundam, guiado por formato, cartas libres, colores, estrategia, curva, temática y restricciones de construcción.
+- Análisis de listas de decks publicados por texto, descarga de exportaciones públicas de MTGGoldfish, comparación por identidad y consulta de fichas faltantes en los catálogos existentes.
+- Planes de deck persistentes con validación, faltantes físicos, copias ocupadas, salida de listas y asignación transaccional de cartas a decks locales.
+
 ## 0.4.0 — 2026-12-25
 
 - Registro de ventas e intercambios con múltiples impresiones de Magic y Gundam, cantidades, contacto, notas, precios y diferencia monetaria.

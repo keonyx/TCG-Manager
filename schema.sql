@@ -8,6 +8,7 @@ INSERT OR IGNORE INTO schema_version VALUES (1);
 INSERT OR IGNORE INTO schema_version VALUES (2);
 INSERT OR IGNORE INTO schema_version VALUES (3);
 INSERT OR IGNORE INTO schema_version VALUES (4);
+INSERT OR IGNORE INTO schema_version VALUES (5);
 
 CREATE TABLE IF NOT EXISTS games (
   code TEXT PRIMARY KEY,
@@ -197,6 +198,20 @@ CREATE TABLE IF NOT EXISTS commerce_lines (
   CHECK(move_target_list_id IS NULL OR move_target_location_id IS NULL)
 );
 CREATE INDEX IF NOT EXISTS commerce_lines_operation ON commerce_lines(operation_id);
+
+-- Los objetivos de construcción persisten aun cuando falten copias físicas.
+CREATE TABLE IF NOT EXISTS deck_plans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  game TEXT NOT NULL REFERENCES games(code),
+  format TEXT NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('local','published')),
+  source_url TEXT NOT NULL DEFAULT '',
+  lines_json TEXT NOT NULL,
+  notes_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  target_list_id INTEGER UNIQUE REFERENCES local_lists(id)
+);
 
 CREATE VIEW IF NOT EXISTS commerce_adjustments AS
  SELECT l.source_location_id, l.printing_id, l.source_board, l.condition,
