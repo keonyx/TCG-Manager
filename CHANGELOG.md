@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.5.0-dev
+## 0.5.0 — 2026-12-26
 
 - Motor de recomendación local para Magic y Gundam, guiado por formato, cartas libres, colores, estrategia, curva, temática y restricciones de construcción.
 - Análisis de listas de decks publicados por texto, descarga de exportaciones públicas de MTGGoldfish, comparación por identidad y consulta de fichas faltantes en los catálogos existentes.
 - Planes de deck persistentes con validación, faltantes físicos, copias ocupadas, salida de listas y asignación transaccional de cartas a decks locales.
 - Diagnóstico de decks existentes, propuestas incrementales por reglas, composición, curva y sinergias, búsqueda de candidatos locales y en Scryfall/Deckodex, proyección antes/después y aplicación selectiva de mejoras con copias libres.
+- Validación de lanzamiento sobre una copia de la colección de 6.033 cartas. Los ocho decks de Magic cumplen las reglas de construcción tras la simulación de mejoras locales; los dos de Gundam quedan con 50 cartas principales y dos colores, a falta de registrar diez recursos por deck. Se verificaron propuestas en línea con recursos para ambos decks de Gundam.
+- Migración de la versión 0.4.0 al esquema SQLite 5 verificada y 64 pruebas automatizadas superadas, incluida la construcción y optimización de un deck por HTTP.
 
 ## 0.4.0 — 2026-12-25
 

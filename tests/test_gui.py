@@ -1,3 +1,4 @@
+from contextlib import closing
 import csv
 import io
 import json
@@ -161,6 +162,49 @@ class GuiTests(unittest.TestCase):
         state = self.get_state()
         self.assertEqual(state["rows"][0]["quantity"], 3)
         self.assertEqual(state["operations"][0]["reconciled_import_id"], snapshot["import_id"])
+
+    def test_builder_plan_and_optimizer_via_http(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token, folder=True, quantity=6), timeout=5):
+            pass
+        card = self.get_state()["rows"][0]
+        with closing(self.server.app.connect()) as db, db:
+            metadata = {"name": "Test Card", "type_line": "Creature — Wizard",
+                        "color_identity": ["U"], "cmc": 2, "oracle_text": "",
+                        "legalities": {"modern": "legal"}}
+            db.execute("INSERT INTO catalog_metadata(printing_id,provider,external_id,fetched_at,attributes_json) VALUES (?,?,?,?,?)",
+                       (card["printing_id"], "scryfall", "test-card", tcg.utc_now(), json.dumps(metadata)))
+
+        def post(path, data):
+            request = Request(self.url + "/api/builder/" + path, data=json.dumps(data).encode(),
+                              headers={"X-TCG-Token": token, "Content-Type": "application/json"}, method="POST")
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        report = post("analyse", {"game": "mtg", "format": "mtg_modern", "text": "5 Test Card"})
+        self.assertEqual(report["totals"]["free"], 5)
+        plan = post("save", {**report, "name": "Test Plan"})
+        built = post("build", plan)
+        self.assertEqual(built["quantity"], 5)
+        self.assertEqual(post("load", plan)["totals"]["assigned"], 5)
+        self.assertEqual(post("build", plan)["quantity"], 0)
+
+        improvement = post("improve", {"deck_key": built["deck_key"], "mode": "local", "limit": 1})
+        self.assertTrue(any("5 copias" in error for error in improvement["validation_before"]["errors"]))
+        self.assertTrue(improvement["changes"][0]["applicable"])
+        self.assertIsNone(improvement["changes"][0]["add"])
+        payload = {"deck_key": built["deck_key"], "fingerprint": improvement["fingerprint"],
+                   "changes": improvement["changes"], "return_to": card["location_key"]}
+        result = post("apply-improvements", payload)
+        self.assertEqual(result["removed"], 1)
+        self.assertFalse(any("5 copias" in error for error in result["validation"]["errors"]))
+        self.assertEqual(result["validation"], improvement["validation_after"])
+        with self.assertRaises(HTTPError) as error:
+            post("apply-improvements", payload)
+        self.assertEqual(error.exception.code, 400)
+        state = self.get_state()
+        self.assertEqual(sum(row["quantity"] for row in state["rows"]), 6)
+        self.assertEqual(sum(row["quantity"] for row in state["rows"] if row["location_key"] == built["deck_key"]), 4)
 
     def test_trade_api_receipt_and_void(self):
         token = self.get_state()["token"]
