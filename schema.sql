@@ -11,6 +11,7 @@ INSERT OR IGNORE INTO schema_version VALUES (4);
 INSERT OR IGNORE INTO schema_version VALUES (5);
 INSERT OR IGNORE INTO schema_version VALUES (6);
 INSERT OR IGNORE INTO schema_version VALUES (7);
+INSERT OR IGNORE INTO schema_version VALUES (8);
 
 CREATE TABLE IF NOT EXISTS games (
   code TEXT PRIMARY KEY,
@@ -105,6 +106,21 @@ CREATE TABLE IF NOT EXISTS imports (
   warning_count INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS imports_hash ON imports(sha256);
+
+-- Preserve the actual source and valuation date of each game when another
+-- game's holdings are carried forward into a new snapshot.
+CREATE TABLE IF NOT EXISTS import_sources (
+  import_id INTEGER PRIMARY KEY REFERENCES imports(id),
+  source TEXT NOT NULL,
+  game_scope TEXT REFERENCES games(code)
+);
+
+CREATE TABLE IF NOT EXISTS import_game_origins (
+  import_id INTEGER NOT NULL REFERENCES imports(id),
+  game TEXT NOT NULL REFERENCES games(code),
+  origin_import_id INTEGER NOT NULL REFERENCES imports(id),
+  PRIMARY KEY(import_id, game)
+);
 
 CREATE TABLE IF NOT EXISTS source_rows (
   import_id INTEGER NOT NULL REFERENCES imports(id),
@@ -268,14 +284,18 @@ CREATE VIEW inventory AS
       AND h.printing_id=a.printing_id AND h.board=a.source_board AND h.condition=a.condition
     )
   ), valuation AS (
-    SELECT h.*, i.currency AS imported_currency, i.imported_at,
+    SELECT h.*, original.currency AS imported_currency, original.imported_at,
+           COALESCE(src.source,'sorted') AS import_source,
            CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.amount_minor ELSE h.market_price_minor END AS effective_price,
            CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN 'known' ELSE h.market_status END AS effective_status,
-           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.currency ELSE i.currency END AS effective_currency,
-           COALESCE(u.source,'sorted') AS price_source,
-           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.observed_at ELSE i.imported_at END AS price_updated_at,
+           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.currency ELSE original.currency END AS effective_currency,
+           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.source ELSE COALESCE(src.source,'sorted') END AS price_source,
+           CASE WHEN u.source IS NOT NULL AND u.source<>'sorted' THEN u.observed_at ELSE original.imported_at END AS price_updated_at,
            u.source_url
-    FROM stock h JOIN latest_import i ON i.id=h.import_id
+    FROM stock h JOIN locations l ON l.id=h.location_id
+    LEFT JOIN import_game_origins origin ON origin.import_id=h.import_id AND origin.game=l.game
+    JOIN imports original ON original.id=COALESCE(origin.origin_import_id,h.import_id)
+    LEFT JOIN import_sources src ON src.import_id=original.id
     LEFT JOIN current_price_updates u ON u.printing_id=h.printing_id
   )
   SELECT h.import_id, l.game, l.list_type, l.name AS location,
@@ -295,7 +315,7 @@ CREATE VIEW inventory AS
            ) THEN h.effective_price * h.quantity
          END AS market_total_minor,
          h.market_price_minor AS imported_market_price_minor, h.market_status AS imported_market_status,
-         h.imported_currency, h.price_source, h.price_updated_at, h.source_url AS price_source_url,
+         h.imported_currency, h.import_source, h.price_source, h.price_updated_at, h.source_url AS price_source_url,
          issue.reason AS price_issue, issue.checked_at AS price_issue_at
   FROM valuation h
   JOIN locations l ON l.id = h.location_id
@@ -314,16 +334,20 @@ CREATE VIEW IF NOT EXISTS deck_cards AS
 CREATE VIEW IF NOT EXISTS available_cards AS
   SELECT * FROM inventory WHERE status = 'available';
 
-CREATE VIEW IF NOT EXISTS price_history AS
+DROP VIEW IF EXISTS price_history;
+CREATE VIEW price_history AS
   SELECT h.import_id, i.imported_at, p.id AS printing_id, c.name AS card_name,
          p.game, p.set_code, p.collector_number, p.finish, p.language,
          h.condition, h.quantity, h.market_price_minor, h.market_status,
-         i.currency, l.name AS location
+         i.currency, l.name AS location, COALESCE(src.source,'sorted') AS import_source
   FROM holdings h
   JOIN imports i ON i.id = h.import_id
   JOIN printings p ON p.id = h.printing_id
   JOIN cards c ON c.id = p.card_id
-  JOIN locations l ON l.id = h.location_id;
+  JOIN locations l ON l.id = h.location_id
+  LEFT JOIN import_game_origins origin ON origin.import_id=h.import_id AND origin.game=l.game
+  LEFT JOIN import_sources src ON src.import_id=i.id
+  WHERE origin.origin_import_id IS NULL OR origin.origin_import_id=i.id;
 
 DROP VIEW IF EXISTS enriched_inventory;
 CREATE VIEW enriched_inventory AS

@@ -106,7 +106,7 @@
       <section id="commerce-page" hidden>
         <div class="page-heading"><div><h1>Ventas e intercambios<span class="accent">.</span></h1><p>Registra las operaciones de Magic y Gundam desde tu inventario.</p></div><div class="list-actions"><button class="button secondary" id="new-trade">＋ Intercambio</button><button class="button primary" id="new-sale">＋ Venta</button></div></div>
         <div class="metrics" id="commerce-metrics"></div>
-        <section class="inventory-panel"><div class="panel-heading"><div><h2>Historial de operaciones</h2><p>Copias entregadas, recibidas, importes y conciliación.</p></div><select id="commerce-filter" aria-label="Filtrar operaciones"><option value="all">Todas</option><option value="sale">Ventas</option><option value="trade">Intercambios</option><option value="pending">Pendientes de Sorted</option></select></div><div id="commerce-history"></div></section>
+        <section class="inventory-panel"><div class="panel-heading"><div><h2>Historial de operaciones</h2><p>Copias entregadas, recibidas, importes y conciliación.</p></div><select id="commerce-filter" aria-label="Filtrar operaciones"><option value="all">Todas</option><option value="sale">Ventas</option><option value="trade">Intercambios</option><option value="pending">Pendientes de conciliación</option></select></div><div id="commerce-history"></div></section>
       </section>
     </div>
     <footer class="main-footer">TCG Manager <span>·</span> Datos de cartas: <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a><span>·</span><a href="https://deckodex.com" target="_blank" rel="noreferrer">Deckodex</a></footer>
@@ -119,7 +119,7 @@
     <p id="price-imported" class="muted"></p>
     <p id="price-issue" class="validation-warnings" hidden></p>
     <button class="button secondary" id="price-fetch">↻ Consultar precio de mercado (USD)</button>
-    <form id="price-form"><div class="commerce-fields two"><label>Precio manual por copia<input type="number" id="price-amount" min="0.01" step="0.01" required></label><label>Moneda<select id="price-currency" required><option value="">Selecciona</option><option>CLP</option><option>USD</option><option>EUR</option></select></label></div><p class="muted">La valoración se aplica a todas las copias de esta impresión.</p><div class="list-actions"><button type="submit" class="button primary" id="price-save">Guardar precio manual</button><button type="button" class="button secondary" id="price-restore">Restaurar precio de Sorted</button></div></form>
+    <form id="price-form"><div class="commerce-fields two"><label>Precio manual por copia<input type="number" id="price-amount" min="0.01" step="0.01" required></label><label>Moneda<select id="price-currency" required><option value="">Selecciona</option><option>CLP</option><option>USD</option><option>EUR</option></select></label></div><p class="muted">La valoración se aplica a todas las copias de esta impresión.</p><div class="list-actions"><button type="submit" class="button primary" id="price-save">Guardar precio manual</button><button type="button" class="button secondary" id="price-restore">Restaurar precio importado</button></div></form>
     <div id="price-error" class="error" role="alert"></div><h3>Historial de precios</h3><div id="price-history" class="price-history"></div>
   </dialog>
   <dialog id="price-sync-dialog" class="import-dialog">
@@ -138,8 +138,18 @@
   </dialog>
   <dialog id="import-dialog" class="import-dialog">
     <div class="dialog-head"><h2>Importar colección</h2><button class="dialog-close" id="close-import" aria-label="Cerrar">×</button></div>
-    <p>Selecciona una exportación completa de Sorted con todas tus carpetas y decks.</p>
-    <form id="import-form"><label class="field-label" for="csv-file">Archivo CSV</label><input required type="file" id="csv-file" accept=".csv,text/csv"><label class="field-label" for="currency">Moneda de los precios</label><select id="currency"><option value="">No confirmada</option><option>USD</option><option>CLP</option><option>EUR</option></select><div id="commerce-reconcile" hidden><h3>Operaciones comerciales</h3><p>Marca las que ya están reflejadas en las cantidades de este CSV. Las demás conservarán su ajuste local.</p><div id="reconcile-items"></div><label class="check"><input type="checkbox" id="reconcile-confirm"> He revisado las operaciones incluidas.</label></div><label class="check"><input type="checkbox" required id="full-confirm"> Confirmo que es una exportación de toda la colección.</label><div class="dialog-actions"><button class="button primary" type="submit" id="submit-import">Importar instantánea</button></div><div id="import-error" class="error" role="alert"></div></form>
+    <form id="import-form">
+      <label class="field-label" for="import-source">Aplicación de origen</label>
+      <select id="import-source"><option value="sorted">Sorted · Magic y Gundam</option><option value="manabox">ManaBox · Magic</option><option value="dragon_shield">Dragon Shield · Magic</option></select>
+      <div id="import-game-field"><label class="field-label" for="import-game">Colección a actualizar</label><select id="import-game"><option value="">Magic y Gundam</option><option value="mtg">Solo Magic</option><option value="gun">Solo Gundam</option></select></div>
+      <p id="import-scope">Selecciona una exportación completa de Sorted con todas tus carpetas y decks.</p>
+      <label class="field-label" for="csv-file">Archivo CSV</label><input required type="file" id="csv-file" accept=".csv,text/csv">
+      <label class="field-label" for="currency">Moneda de los precios de mercado</label><select id="currency"><option value="">No confirmada</option><option>USD</option><option>CLP</option><option>EUR</option></select>
+      <div id="commerce-reconcile" hidden><h3>Operaciones comerciales</h3><p>Marca las que ya están reflejadas en las cantidades de este CSV. Las demás conservarán su ajuste local.</p><div id="reconcile-items"></div><label class="check"><input type="checkbox" id="reconcile-confirm"> He revisado las operaciones incluidas.</label></div>
+      <label class="check"><input type="checkbox" required id="full-confirm"> <span id="import-confirm-text">Confirmo que es una exportación de toda la colección.</span></label>
+      <label class="check"><input type="checkbox" id="allow-missing-lists"> Permitir retirar listas del inventario importado que ya no figuren en el CSV.</label>
+      <div class="dialog-actions"><button class="button primary" type="submit" id="submit-import">Importar instantánea</button></div><div id="import-error" class="error" role="alert"></div>
+    </form>
   </dialog>
   <dialog id="commerce-dialog" class="import-dialog commerce-dialog">
     <div class="dialog-head"><h2 id="operation-title">Registrar operación</h2><button class="dialog-close" id="close-commerce" aria-label="Cerrar operación">×</button></div>

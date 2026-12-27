@@ -15,7 +15,7 @@ SOURCE_FILES = (
     ".gitignore", "README.md", "CHANGELOG.md", "schema.sql",
     "tcg.py", "gui.py", "catalog.py", "organizer.py", "deck_validation.py",
     "commerce.py", "deck_builder.py", "deck_optimizer.py", "pricing.py",
-    "match_simulator.py", "simulator_effects.py", "build_distribution.py",
+    "match_simulator.py", "simulator_effects.py", "import_formats.py", "build_distribution.py",
     "web/index.html", "web/app.js", "web/app.css",
 )
 

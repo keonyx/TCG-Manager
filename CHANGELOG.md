@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0-dev
+
+- Primera ampliación de importación de colecciones mediante adaptadores CSV para ManaBox y Dragon Shield (Magic), conservando el importador de Sorted para Magic y Gundam. Las filas originales se archivan para conservar los datos del proveedor, incluidos los costes de compra y las marcas de intercambio.
+- Importaciones por juego con protección de las existencias de Gundam, origen de precios, fecha de las valoraciones y operaciones comerciales pendientes. Esquema SQLite 8 con trazabilidad de la fuente y el origen de cada instantánea por juego.
+
 ## 0.7.0 — 2026-12-27
 
 - Distribución para compartir con una base SQLite recién creada, sin datos de colección, historial ni precios importados. Documentación de instalación e importación completa desde Sorted para Magic y Gundam.

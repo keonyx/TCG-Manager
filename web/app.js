@@ -126,7 +126,7 @@ function referencePrice(rows) {
   const {values, review, missing} = priceSummary(rows, true);
   return [...values, ...(review ? ["Revisar precio"] : []), ...(missing ? ["Sin precio"] : [])].join(" · ");
 }
-const priceSourceName = source => ({sorted:"Sorted", manual:"Manual", scryfall:"Scryfall", tcgcsv:"TCGplayer / TCGCSV"}[source] || "Sorted");
+const priceSourceName = source => ({sorted:"Sorted", manabox:"ManaBox", dragon_shield:"Dragon Shield", manual:"Manual", scryfall:"Scryfall", tcgcsv:"TCGplayer / TCGCSV"}[source] || "Importación");
 const commerceButton = row => row.status === "deck" ? "" : `<button class="move-button commerce-button" data-commerce="${state.rows.indexOf(row)}">Comerciar</button>`;
 
 function table(groups) {
@@ -172,7 +172,7 @@ function renderCollection() {
   $("result-count").textContent = counted(groups.length,"impresión distinta","impresiones distintas");
   $("result-quantity").textContent = counted(sum(rows),"carta física","cartas físicas");
   $("inventory-description").textContent = state.imports[0] && !state.imports[0].currency ?
-    "Precios por impresión y fuente · moneda de Sorted sin confirmar" : "Cartas, impresiones y precios por fuente y moneda.";
+    "Precios por impresión y fuente · moneda de importación sin confirmar" : "Cartas, impresiones y precios por fuente y moneda.";
   const totalPages = Math.max(1,Math.ceil(groups.length/PAGE_SIZE));
   collectionPage = Math.min(collectionPage,totalPages-1);
   const visible = groups.slice(collectionPage*PAGE_SIZE,(collectionPage+1)*PAGE_SIZE);
@@ -189,13 +189,13 @@ function renderDecks() {
   $("deck-grid").innerHTML = all.length ? all.map((deck,index) =>
     `<button class="deck-card ${deck.key === selectedDeck ? "active" : ""}" data-deck="${index}">${image(deck.cover || {card_name:deck.name},"deck-cover")}
        <div><span class="card-subtitle">${dot(deck.game)} ${gameName(deck.game)}</span><h3>${esc(deck.name)}</h3>
-       <p>${esc(formatName(deck.format))} · ${deck.local ? "Local" : "Sorted"}</p><span class="deck-quantity">${sum(deck.rows)}</span> <span class="muted">cartas</span><p>${validationBadge(state.validations?.[deck.key])}</p></div></button>`).join("")
-    : '<div class="empty">Todavía no hay decks. Crea uno o importa desde Sorted.</div>';
+       <p>${esc(formatName(deck.format))} · ${deck.local ? "Local" : esc(priceSourceName(deck.import_source))}</p><span class="deck-quantity">${sum(deck.rows)}</span> <span class="muted">cartas</span><p>${validationBadge(state.validations?.[deck.key])}</p></div></button>`).join("")
+    : '<div class="empty">Todavía no hay decks. Crea uno o importa tu colección.</div>';
   const deck = all.find(d => d.key === selectedDeck);
   $("deck-detail").hidden = !deck;
   if (!deck) return;
   $("deck-title").textContent = deck.name;
-  $("deck-description").textContent = `${gameName(deck.game)} · ${formatName(deck.format)} · ${deck.local ? "Creado en TCG Manager" : "Importado desde Sorted"}`;
+  $("deck-description").textContent = `${gameName(deck.game)} · ${formatName(deck.format)} · ${deck.local ? "Creado en TCG Manager" : "Importado desde " + priceSourceName(deck.import_source)}`;
   $("deck-tag").textContent = formatName(deck.format);
   $("edit-deck").hidden = !deck.local;
   const boards = new Map(), types = new Map();
@@ -233,13 +233,13 @@ function renderFolders() {
   $("folder-grid").innerHTML = all.length ? all.map((folder,index) =>
     `<button class="deck-card folder-card ${folder.key === selectedFolder ? "active" : ""}" data-folder="${index}">
     <span class="folder-symbol ${gameClass(folder.game)}">▣</span><div><span class="card-subtitle">${dot(folder.game)} ${gameName(folder.game)}</span>
-    <h3>${esc(folder.name)}</h3><p>${folder.local || folder.commerce ? "Carpeta local" : "Importada desde Sorted"}</p><span class="deck-quantity">${sum(folder.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
+    <h3>${esc(folder.name)}</h3><p>${folder.local || folder.commerce ? "Carpeta local" : "Importada desde " + esc(priceSourceName(folder.import_source))}</p><span class="deck-quantity">${sum(folder.rows)}</span> <span class="muted">cartas</span></div></button>`).join("")
     : '<div class="empty">Crea una carpeta para organizar tus cartas.</div>';
   const folder = all.find(item => item.key === selectedFolder);
   $("folder-detail").hidden = !folder;
   if (!folder) return;
   $("folder-title").textContent = folder.name;
-  $("folder-description").textContent = `${gameName(folder.game)} · ${sum(folder.rows)} cartas · ${folder.local || folder.commerce ? "Carpeta local" : "Sorted"}`;
+  $("folder-description").textContent = `${gameName(folder.game)} · ${sum(folder.rows)} cartas · ${folder.local || folder.commerce ? "Carpeta local" : priceSourceName(folder.import_source)}`;
   $("edit-folder").hidden = !folder.local;
   $("folder-rows").innerHTML = table(groupRows(folder.rows));
 }
@@ -263,8 +263,8 @@ function renderActivity() {
     ...(priceJob ? [activityBox("Última actualización de precios",event(dateLabel(priceJob.completed_at),
       `${priceJob.updated} valoraciones registradas · ${priceJob.unchanged} sin cambios · ${priceJob.manual} manuales conservadas · ${priceJob.unavailable} sin coincidencia/precio · ${priceJob.errors} errores`))] : []),
     activityBox(`Precios pendientes de mercado (${priceIssues.length})`,priceIssues.map(row=>event(`${row.card_name} · ${row.set_code} ${row.collector_number}`,`${row.price_issue} · ${dateLabel(row.price_issue_at)}`)).join("")),
-    activityBox("Importaciones de Sorted", state.imports.map(row => event(row.filename,
-      `${dateLabel(row.imported_at)} · ${row.total_quantity} cartas · ${row.consolidated_rows} registros`)).join("")),
+    activityBox("Importaciones de colección", state.imports.map(row => event(row.filename,
+      `${priceSourceName(row.source)} · ${row.game_scope ? gameName(row.game_scope) : "Colección completa"} · ${dateLabel(row.imported_at)} · ${row.total_quantity} cartas en total`)).join("")),
     activityBox("Catálogos externos", state.runs.map(row => event(dateLabel(row.completed_at || row.started_at),
       `${row.matched} coincidencias · ${row.unmatched} pendientes · ${row.errors} errores`)).join("")),
     activityBox("Cobertura del catálogo", coverage),
@@ -577,7 +577,8 @@ function updatePriceControls() {
   const locked = priceBusy || state.job.status === "running";
   $("price-save").disabled = locked;
   $("price-fetch").disabled = locked;
-  $("price-restore").disabled = locked || state.rows.find(row=>row.printing_id === editingPrice)?.price_source === "sorted";
+  const row = state.rows.find(row=>row.printing_id === editingPrice);
+  $("price-restore").disabled = locked || !row || row.price_source === row.import_source;
 }
 
 function priceCurrencyFields() {
@@ -596,7 +597,7 @@ async function openPriceEditor(identifier) {
   $("price-current-value").textContent = referencePrice(rows);
   $("price-current-source").textContent = `${priceSourceName(row.price_source)} · ${dateLabel(row.price_updated_at)}`;
   const original = rows.map(item=>({...item,market_price_minor:item.imported_market_price_minor,currency:item.imported_currency}));
-  $("price-imported").textContent = `Precio importado de Sorted · ${referencePrice(original)}`;
+  $("price-imported").textContent = `Precio importado de ${priceSourceName(row.import_source)} · ${referencePrice(original)}`;
   $("price-issue").hidden = !row.price_issue;
   $("price-issue").textContent = row.price_issue ? `Última consulta de mercado · ${row.price_issue}` : "";
   const known = new Set(rows.map(item=>item.market_price_minor));
@@ -615,10 +616,10 @@ async function openPriceEditor(identifier) {
     const historyRows = report.updates.map(item=>{
       const url = safeUrl(item.source_url);
       const source = priceSourceName(item.source);
-      const amount = item.source === "sorted" ? "Restauración de Sorted" : `${money(item.amount_minor)} ${item.currency}`;
+      const amount = item.source === "sorted" ? "Restauración del precio importado" : `${money(item.amount_minor)} ${item.currency}`;
       return `<div class="event"><strong>${esc(amount)} · ${url ? `<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(source)} ↗</a>` : esc(source)}</strong><small>${esc(dateLabel(item.observed_at))}</small></div>`;
     });
-    const imports = report.imports.map(item=>`<div class="event"><strong>${esc(referencePrice([{...item,review_required:false}]))} · Sorted</strong><small>${esc(dateLabel(item.imported_at))} · ${esc(item.condition)} · ${esc(item.location)}</small></div>`);
+    const imports = report.imports.map(item=>`<div class="event"><strong>${esc(referencePrice([{...item,review_required:false}]))} · ${esc(priceSourceName(item.import_source))}</strong><small>${esc(dateLabel(item.imported_at))} · ${esc(item.condition)} · ${esc(item.location)}</small></div>`);
     $("price-history").innerHTML = [...historyRows,...imports].join("") || '<p class="muted">Todavía no hay valoraciones registradas.</p>';
   } catch(error) { if (editingPrice === identifier) $("price-history").textContent = error.message; }
 }
@@ -645,7 +646,7 @@ $("price-restore").addEventListener("click",async()=>{
   try {
     await postJson("/api/prices/restore",{printing_id:identifier}); await reload();
     if (editingPrice === identifier && $("price-dialog").open) await openPriceEditor(identifier);
-    notice("Precio de Sorted restaurado.");
+    notice("Precio importado restaurado.");
   } catch(error) { $("price-error").textContent=error.message; }
   finally { priceBusy=false; updatePriceControls(); }
 });
@@ -914,7 +915,7 @@ const isPendingOperation = operation => !operation.voided_at && operation.reconc
 const operationMoney = (minor, currency) => new Intl.NumberFormat("es-CL", {
   style:"currency", currency, currencyDisplay:"code", maximumFractionDigits:currency === "CLP" ? 0 : 2
 }).format(minor / 100);
-const operationStatus = operation => operation.voided_at ? "Anulada" : isPendingOperation(operation) ? "Pendiente de Sorted" : "Conciliada";
+const operationStatus = operation => operation.voided_at ? "Anulada" : isPendingOperation(operation) ? "Pendiente de conciliación" : "Conciliada";
 let draft = {outgoing:[],incoming:[]};
 
 function renderCommerce() {
@@ -925,7 +926,7 @@ function renderCommerce() {
   $("commerce-metrics").innerHTML = [
     metric("Ventas", "$", active.filter(operation=>operation.kind==="sale").length, "Operaciones registradas"),
     metric("Intercambios", "⇄", active.filter(operation=>operation.kind==="trade").length, "Cartas entregadas y recibidas"),
-    metric("Pendientes de Sorted", "↻", active.filter(isPendingOperation).length, "Ajustes locales de stock"),
+    metric("Pendientes de conciliación", "↻", active.filter(isPendingOperation).length, "Ajustes locales de stock"),
     `<article class="metric"><div class="metric-label">Flujo de dinero neto</div><div class="commerce-balances">${cash.size ? [...cash].map(([currency,value])=>`<strong>${esc(operationMoney(value,currency))}</strong>`).join("") : '<strong>—</strong>'}</div><div class="metric-note">Por moneda registrada</div></article>`
   ].join("");
   const filter = $("commerce-filter").value;
@@ -1175,12 +1176,38 @@ $("next-page").addEventListener("click",()=>{ collectionPage++; renderCollection
 }));
 $("close-card").addEventListener("click",()=> $("card-dialog").close());
 $("card-dialog").addEventListener("click",event=> { if(event.target === $("card-dialog")) $("card-dialog").close(); });
-$("import-button").addEventListener("click",()=>{
-  $("import-form").reset(); $("currency").value = state.imports[0]?.currency || "";
+function updateImportSource() {
+  const source = $("import-source").value;
+  const scope = source === "sorted" ? $("import-game").value : "mtg";
+  $("import-game-field").hidden = source !== "sorted";
+  $("import-game").disabled = source !== "sorted";
+  const scopeText = {
+    sorted: scope ? `Actualiza únicamente ${gameName(scope)} desde Sorted. Las cartas del otro juego se conservan.` : "Selecciona una exportación completa de Sorted con todas tus carpetas y decks.",
+    manabox: "Importa toda tu colección física de Magic desde ManaBox. Las listas de seguimiento se omiten; los decks registrados sin formato se conservan como carpetas. Gundam se conserva.",
+    dragon_shield: "Importa el CSV completo de Magic de Dragon Shield, con sus carpetas e impresiones. Gundam se conserva."
+  };
+  $("import-scope").textContent = scopeText[source];
+  $("import-confirm-text").textContent = scope ? `Confirmo que la exportación incluye toda mi colección de ${gameName(scope)}.` : "Confirmo que es una exportación de toda la colección.";
+  $("full-confirm").checked = false;
+  $("allow-missing-lists").checked = false;
+  $("currency").disabled = source === "manabox";
+  $("currency").value = source === "manabox" ? "" : (state.imports.find(item=>(item.source || "sorted") === source && (item.game_scope || "") === scope)?.currency || "");
   const pending = state.operations.filter(isPendingOperation);
   $("commerce-reconcile").hidden = pending.length === 0;
   $("reconcile-confirm").required = pending.length > 0;
-  $("reconcile-items").innerHTML = pending.map(operation=>`<label class="check"><input type="checkbox" data-reconcile-id="${operation.id}"> #${operation.id} · ${operation.kind === "sale" ? "Venta" : "Intercambio"} · ${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}</label>`).join("");
+  $("reconcile-confirm").checked = false;
+  $("reconcile-items").innerHTML = pending.map(operation=>{
+    const outsideScope = scope && operation.lines.some(line=>line.game !== scope);
+    return `<label class="check"><input type="checkbox" data-reconcile-id="${operation.id}" ${outsideScope ? "disabled" : ""}> #${operation.id} · ${operation.kind === "sale" ? "Venta" : "Intercambio"} · ${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}${outsideScope ? " · Se conserva pendiente (incluye otro juego)" : ""}</label>`;
+  }).join("");
+}
+$("import-source").addEventListener("change",updateImportSource);
+$("import-game").addEventListener("change",updateImportSource);
+$("import-button").addEventListener("click",()=>{
+  $("import-form").reset();
+  $("import-source").value = state.imports[0]?.source || "sorted";
+  $("import-game").value = state.imports[0]?.game_scope || "";
+  updateImportSource();
   $("import-error").textContent = ""; $("import-dialog").showModal();
 });
 $("close-import").addEventListener("click",()=> $("import-dialog").close());
@@ -1193,13 +1220,15 @@ $("import-form").addEventListener("submit",async event=>{
     const reconcile = [...document.querySelectorAll("[data-reconcile-id]:checked")].map(item=>Number(item.dataset.reconcileId));
     const headers = {"X-TCG-Token":state.token,
       "X-Filename":encodeURIComponent(file.name),"X-Full-Snapshot":"yes","X-Currency":$("currency").value,
+      "X-Import-Source":$("import-source").value,"X-Allow-Missing-Lists":$("allow-missing-lists").checked?"yes":"no",
+      "X-Import-Game":$("import-source").value === "sorted" ? $("import-game").value : "mtg",
       "Content-Type":"application/octet-stream"};
     if (!$("commerce-reconcile").hidden) headers["X-Commerce-Reconcile"] = JSON.stringify(reconcile);
     const result = await api("/api/import",{method:"POST",headers,body:file});
     $("import-dialog").close();
     await reload();
     notice(result.status === "unchanged" ? "Esta instantánea ya estaba importada." :
-      `Importación completada: ${result.quantity} cartas.`);
+      `Importación completada: ${result.imported_quantity ?? result.quantity} cartas${result.scope ? ` de ${gameName(result.scope)} · ${result.quantity} en total` : ""}.${result.warnings.length ? " Revisa las advertencias en Actividad." : ""}`);
   } catch(error) { $("import-error").textContent=error.message; }
   finally { $("submit-import").disabled=false; }
 });

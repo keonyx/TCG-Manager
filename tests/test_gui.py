@@ -81,6 +81,38 @@ class GuiTests(unittest.TestCase):
         with urlopen(self.url + "/api/export", timeout=5) as response:
             self.assertIn("Test Card", response.read().decode("utf-8-sig"))
 
+    def test_manabox_import_from_empty_web_installation(self):
+        token = self.get_state()["token"]
+        row = {"Binder Name": "Magic binder", "Binder Type": "binder", "Name": "Test Card", "Set code": "TST",
+               "Collector number": "7", "Foil": "foil", "Quantity": "2", "Condition": "near_mint", "Language": "en"}
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=list(row))
+        writer.writeheader(); writer.writerow(row)
+        headers = {"X-TCG-Token": token, "X-Filename": "ManaBox.csv", "X-Full-Snapshot": "yes",
+                   "X-Import-Source": "manabox", "Content-Type": "application/octet-stream"}
+        request = Request(self.url + "/api/import", data=buffer.getvalue().encode(), headers=headers, method="POST")
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual((result["source"], result["scope"], result["quantity"]), ("manabox", "mtg", 2))
+        state = self.get_state()
+        self.assertEqual(state["imports"][0]["source"], "manabox")
+        self.assertEqual(state["lists"][0]["import_source"], "manabox")
+        self.assertEqual((state["rows"][0]["game"], state["rows"][0]["finish"], state["rows"][0]["quantity"]), ("mtg", "Foil", 2))
+
+        gun = dict.fromkeys(tcg.FIELDS, "")
+        gun.update({"Collection": "gun", "List Type": "Folder", "List Name": "Gundam", "Card Name": "Test Unit",
+                    "Set Code": "GD99", "Card Number": "GD99-001", "Printing": "Normal", "Condition": "NearMint",
+                    "Language": "en", "Quantity": "3"})
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=sorted(tcg.FIELDS))
+        writer.writeheader(); writer.writerow(gun)
+        request = Request(self.url + "/api/import", data=buffer.getvalue().encode(), method="POST",
+                          headers={**headers, "X-Filename": "Sorted.csv", "X-Import-Source": "sorted", "X-Import-Game": "gun"})
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual((result["scope"], result["quantity"], result["imported_quantity"]), ("gun", 5, 3))
+        self.assertEqual({row["game"]: row["quantity"] for row in self.get_state()["rows"]}, {"mtg": 2, "gun": 3})
+
     def test_rejects_unconfirmed_and_cross_origin_import(self):
         token = self.get_state()["token"]
         cases = [(self.import_request("invalid"), 403),

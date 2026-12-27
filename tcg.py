@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""TCG Manager: inventario local de Sorted respaldado por SQLite."""
+"""TCG Manager: inventario local de cartas respaldado por SQLite."""
 
 import argparse
 import csv
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -14,21 +14,12 @@ import sqlite3
 import sys
 import unicodedata
 
+from import_formats import FIELDS, MARKET, FORMATS, SnapshotImportError, adapter_warnings, get_format
+
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.7.0"
+VERSION = "0.8.0-dev"
 GAMES = {"mtg", "gun"}
-MARKET = "Current Price (tcgplayer_marketsellprice)"
-FIELDS = {
-    "List Type", "List Name", "Collection", "Format", "Board", "Quantity",
-    "Card Name", "Set Code", "Set Name", "Card Number", "Condition",
-    "Printing", "Rarity", "Language", "Parent List Type", "Parent List Name",
-    MARKET,
-}
-
-
-class SnapshotImportError(ValueError):
-    """El CSV no es una instantánea válida o segura de importar."""
 
 
 def folded(value):
@@ -72,7 +63,7 @@ def status_for(kind, name, parent_name):
     return "collection"
 
 
-def read_snapshot(path):
+def read_snapshot(path, source="sorted", game_scope=None):
     path = Path(path)
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
@@ -88,18 +79,15 @@ def read_snapshot(path):
 
     reader = csv.DictReader(stream, strict=True)
     fieldnames = reader.fieldnames or []
-    missing_fields = FIELDS - set(fieldnames)
-    if missing_fields:
-        raise SnapshotImportError(
-            "Faltan columnas de Sorted: " + ", ".join(sorted(missing_fields))
-        )
     if len(fieldnames) != len(set(fieldnames)):
         raise SnapshotImportError("Hay encabezados repetidos.")
+    adapter, columns = get_format(source, fieldnames)
 
     raw_rows = []
     groups = {}
     metadata = {}
     warnings = []
+    source_warnings = Counter()
     printing_locations = defaultdict(set)
 
     for raw in reader:
@@ -111,15 +99,21 @@ def read_snapshot(path):
         if not any(value.strip() for value in raw.values()):
             continue
 
-        row = {key: value.strip() for key, value in raw.items()}
+        raw_rows.append((line, raw))
+        row = adapter.convert({columns[key]: value.strip() for key, value in raw.items()}, line, source_warnings)
+        if row is None:
+            continue
         game = row["Collection"].lower()
         kind = row["List Type"].title()
-        if game not in GAMES or kind not in {"Folder", "Deck"}:
+        if game not in GAMES or adapter.game and game != adapter.game or kind not in {"Folder", "Deck"}:
             raise SnapshotImportError(
                 "Fila {}: juego o tipo de lista no soportado ({}, {}).".format(
                     line, game, kind
                 )
             )
+        if game_scope and game != game_scope:
+            source_warnings["outside_scope"] += 1
+            continue
 
         required = (
             "List Name", "Card Name", "Set Code", "Card Number", "Printing",
@@ -174,7 +168,6 @@ def read_snapshot(path):
         groups[group_key]["quantity"] += quantity
         groups[group_key]["prices"].add(price)
         printing_locations[identity].add(location)
-        raw_rows.append((line, raw))
 
     if not groups:
         raise SnapshotImportError("Exportación vacía: no se reemplaza el inventario.")
@@ -221,6 +214,7 @@ def read_snapshot(path):
             ),
         ))
 
+    warnings.extend(adapter_warnings(source_warnings))
     return digest, raw_rows, groups, metadata, warnings
 
 
@@ -260,22 +254,45 @@ def check_commerce_stock(db):
 
 
 def import_snapshot(db, path, currency=None, allow_missing_lists=False,
-                    allow_historical=False, reconcile_ids=None):
-    digest, raw, groups, metadata, warnings = read_snapshot(path)
-    total = sum(group["quantity"] for group in groups.values())
+                    allow_historical=False, reconcile_ids=None, source="sorted", game_scope=None):
+    adapter = FORMATS.get(source)
+    if not adapter:
+        raise SnapshotImportError("Formato de importación no admitido.")
+    if game_scope is not None and (game_scope not in GAMES or adapter.game and adapter.game != game_scope):
+        raise SnapshotImportError("El juego seleccionado no es compatible con el formato de importación.")
+    scope = adapter.game or game_scope
+    try:
+        digest, raw, groups, metadata, warnings = read_snapshot(path, source, scope)
+    except csv.Error as error:
+        raise SnapshotImportError(f"CSV inválido: {error}") from error
+    imported_quantity = sum(group["quantity"] for group in groups.values())
     locations = {key[0] for key in groups}
 
     try:
         db.execute("BEGIN IMMEDIATE")
         latest = db.execute("SELECT * FROM latest_import").fetchone()
-        if latest and latest["sha256"] == digest and reconcile_ids:
-            raise SnapshotImportError("Para conciliar operaciones se necesita una instantánea nueva de Sorted.")
-        if latest and latest["sha256"] == digest and latest["currency"] == currency:
+        current = latest
+        if latest:
+            current_id = latest["id"]
+            if scope:
+                origin = db.execute("SELECT origin_import_id FROM import_game_origins WHERE import_id=? AND game=?",
+                                    (current_id, scope)).fetchone()
+                if origin:
+                    current_id = origin[0]
+            current = db.execute("SELECT i.*, COALESCE(s.source,'sorted') AS source,s.game_scope FROM imports i "
+                                 "LEFT JOIN import_sources s ON s.import_id=i.id WHERE i.id=?", (current_id,)).fetchone()
+        same_source = bool(current and current["source"] == source and current["sha256"] == digest and
+                           (scope or current["game_scope"] is None))
+        if same_source and reconcile_ids:
+            raise SnapshotImportError("Para conciliar operaciones se necesita una instantánea nueva.")
+        if same_source and current["currency"] == currency:
             db.rollback()
             return {
                 "status": "unchanged",
                 "import_id": latest["id"],
                 "quantity": latest["total_quantity"],
+                "imported_quantity": imported_quantity,
+                "source": source, "scope": scope,
                 "warnings": [],
             }
 
@@ -287,13 +304,20 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
         if reconcile_ids is not None and (not isinstance(reconcile_ids, list)
                 or any(type(i) is not int for i in reconcile_ids) or not set(reconcile_ids) <= pending_ids):
             raise SnapshotImportError("Selección de operaciones comerciales no válida. Actualiza el inventario.")
+        if scope and reconcile_ids:
+            cross_game = db.execute(
+                "SELECT 1 FROM commerce_lines a JOIN printings p ON p.id=a.printing_id "
+                "WHERE p.game<>? AND a.operation_id IN (" + ",".join("?" for _ in reconcile_ids) + ") LIMIT 1",
+                (scope, *reconcile_ids)).fetchone()
+            if cross_game:
+                raise SnapshotImportError("La importación de un juego no puede conciliar operaciones que incluyan otros juegos.")
 
         historical = db.execute(
             "SELECT id FROM imports WHERE sha256 = ? "
-            "AND id <> COALESCE((SELECT MAX(id) FROM imports), 0)",
-            (digest,),
+            "AND id <> COALESCE(?, 0)",
+            (digest, current["id"] if current else None),
         ).fetchone()
-        if historical and not allow_historical:
+        if historical and not same_source and not allow_historical:
             raise SnapshotImportError(
                 "El CSV coincide con una instantánea histórica; use una exportación "
                 "reciente o --allow-historical para restaurarla."
@@ -307,6 +331,8 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
                 "JOIN latest_import i ON i.id = h.import_id"
             )
         }
+        if scope:
+            previous = {location for location in previous if location[0] == scope}
         missing = previous - locations
         if missing and reconcile_ids:
             expected = defaultdict(lambda: defaultdict(int))
@@ -359,14 +385,29 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
         for identity, info in sorted(metadata.items()):
             printing_ids[identity] = ensure_printing(db, identity, info)
 
+        retained_rows, retained_quantity = 0, 0
+        if scope and latest:
+            retained_rows, retained_quantity = db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(h.quantity),0) FROM holdings h "
+                "JOIN locations l ON l.id=h.location_id WHERE h.import_id=? AND l.game<>?",
+                (latest["id"], scope)).fetchone()
+        total = imported_quantity + retained_quantity
         cursor = db.execute(
             "INSERT INTO imports "
             "(imported_at, filename, sha256, currency, source_rows, total_quantity, "
             "consolidated_rows, warning_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (utc_now(), Path(path).name, digest, currency, len(raw), total,
-             len(groups), len(warnings)),
+             len(groups) + retained_rows, len(warnings)),
         )
         import_id = cursor.lastrowid
+        db.execute("INSERT INTO import_sources VALUES (?, ?, ?)", (import_id, source, scope))
+        for game in sorted(GAMES):
+            origin_id = import_id
+            if scope and game != scope and latest:
+                previous_origin = db.execute("SELECT origin_import_id FROM import_game_origins WHERE import_id=? AND game=?",
+                                             (latest["id"], game)).fetchone()
+                origin_id = previous_origin[0] if previous_origin else latest["id"]
+            db.execute("INSERT INTO import_game_origins VALUES (?, ?, ?)", (import_id, game, origin_id))
         db.executemany(
             "INSERT INTO source_rows VALUES (?, ?, ?)",
             [
@@ -385,6 +426,10 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
                 for (location, identity, board, _condition), group in groups.items()
             ],
         )
+        if retained_rows:
+            db.execute("INSERT INTO holdings SELECT ?,h.location_id,h.printing_id,h.board,h.condition,"
+                       "h.quantity,h.market_price_minor,h.market_status FROM holdings h JOIN locations l ON l.id=h.location_id "
+                       "WHERE h.import_id=? AND l.game<>?", (import_id, latest["id"], scope))
         db.executemany(
             "INSERT INTO import_warnings VALUES (?, ?, ?)",
             [(import_id, code, detail) for code, detail in warnings],
@@ -401,8 +446,10 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
         "status": "imported",
         "import_id": import_id,
         "quantity": total,
+        "imported_quantity": imported_quantity,
+        "source": source, "scope": scope,
         "source_rows": len(raw),
-        "consolidated_rows": len(groups),
+        "consolidated_rows": len(groups) + retained_rows,
         "warnings": warnings,
     }
 
@@ -412,11 +459,9 @@ def print_summary(db):
     if latest is None:
         print("No hay importaciones.")
         return
-    print(
-        "Instantánea {} | {} | {} UTC".format(
-            latest["id"], latest["filename"], latest["imported_at"]
-        )
-    )
+    source_info = db.execute("SELECT source,game_scope FROM import_sources WHERE import_id=?", (latest["id"],)).fetchone()
+    label = FORMATS[source_info["source"]].label if source_info and source_info["source"] in FORMATS else "Sorted"
+    print("Instantánea {} | {} | {} | {} UTC".format(latest["id"], latest["filename"], label, latest["imported_at"]))
     print(
         "{} filas originales, {} consolidadas, {} cartas.".format(
             latest["source_rows"], latest["consolidated_rows"],
@@ -503,9 +548,13 @@ def build_parser():
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    import_parser = subparsers.add_parser("import", help="importar CSV completo de Sorted")
+    import_parser = subparsers.add_parser("import", help="importar CSV completo de una colección compatible")
     import_parser.add_argument("csv")
     import_parser.add_argument("--full", action="store_true", required=True)
+    import_parser.add_argument("--source", choices=list(FORMATS), default="sorted",
+                               help="aplicación de origen (predeterminada: sorted)")
+    import_parser.add_argument("--game-scope", choices=sorted(GAMES),
+                               help="actualizar únicamente un juego de una exportación compatible")
     import_parser.add_argument("--currency")
     import_parser.add_argument("--allow-missing-lists", action="store_true")
     import_parser.add_argument("--allow-historical", action="store_true")
@@ -548,6 +597,7 @@ def main(argv=None):
                     allow_missing_lists=args.allow_missing_lists,
                     allow_historical=args.allow_historical,
                     reconcile_ids=[] if args.keep_commerce else args.reconcile_operation,
+                    source=args.source, game_scope=args.game_scope,
                 )
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "summary":

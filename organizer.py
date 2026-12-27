@@ -24,7 +24,9 @@ def board_options(game, format_name):
 def list_records(db):
     records = {}
     for row in db.execute(
-        "SELECT l.* FROM locations l WHERE l.id IN "
+        "SELECT l.*, COALESCE(src.source,'sorted') AS import_source FROM locations l "
+        "LEFT JOIN latest_import i ON 1=1 LEFT JOIN import_game_origins origin ON origin.import_id=i.id AND origin.game=l.game "
+        "LEFT JOIN import_sources src ON src.import_id=COALESCE(origin.origin_import_id,i.id) WHERE l.id IN "
         "(SELECT location_id FROM holdings WHERE import_id=(SELECT MAX(id) FROM imports)) "
         "OR l.id IN (SELECT target_location_id FROM local_moves) "
         "OR l.id IN (SELECT source_location_id FROM commerce_adjustments)"

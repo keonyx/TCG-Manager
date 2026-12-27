@@ -70,7 +70,7 @@ def history(db, data, cache_dir):
     printing_exists(db, identifier)
     updates = [dict(row) for row in db.execute("SELECT * FROM price_updates WHERE printing_id=? ORDER BY id DESC LIMIT 30", (identifier,))]
     originals = [dict(row) for row in db.execute(
-        "SELECT imported_at,condition,market_price_minor,currency,market_status,location FROM price_history WHERE printing_id=? "
+        "SELECT imported_at,condition,market_price_minor,currency,market_status,location,import_source FROM price_history WHERE printing_id=? "
         "ORDER BY import_id DESC LIMIT 30", (identifier,))]
     return {"printing_id": identifier, "updates": updates, "imports": originals}
 
