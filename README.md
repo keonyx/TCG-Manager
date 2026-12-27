@@ -1,20 +1,21 @@
 # TCG Manager v0.7.0
 
-Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
+Gestor local de la colección Magic: The Gathering y Gundam Card Game. SQLite conserva las cantidades, decks, variantes e historial de cada importación completa de Sorted.
 
 ## Juegos y base inicial de cartas
 
-TCG Manager empezó con una exportación de Sorted de 133 cartas físicas y 85 impresiones distintas. La evolución del inventario registrado hasta el cierre de la versión 0.7.0 se resume a continuación.
+La distribución para compartir comienza con una base SQLite vacía, preparada para recibir la colección de cada usuario.
 
-| Juego | Cartas iniciales (0.1.0) | Impresiones iniciales | Cartas registradas (0.7.0) | Impresiones registradas | Decks | Carpetas |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Magic: The Gathering | 24 | 24 | 3.814 | 1.850 | 8 | 3 |
-| Gundam Card Game | 109 | 61 | 2.219 | 488 | 2 | 3 |
-| **Total** | **133** | **85** | **6.033** | **2.338** | **10** | **6** |
+| Juego compatible | Cartas iniciales | Catálogo externo |
+| --- | ---: | --- |
+| Magic: The Gathering | 0 | Scryfall |
+| Gundam Card Game | 0 | Deckodex |
 
 Una impresión identifica la carta por juego, edición, número de coleccionista, acabado e idioma. Las cantidades representan copias físicas. El registro de Magic se enriquece con Scryfall y el de Gundam con Deckodex. Ambos catálogos proporcionan los datos necesarios para la validación y el análisis de decks, y se complementan con referencias de precios de Scryfall y TCGCSV.
 
-La base de datos se crea automáticamente en `data/tcg.sqlite3` al iniciar la aplicación. Desde una copia nueva de este repositorio, puedes importar una exportación CSV completa de Sorted y sincronizar los catálogos de ambos juegos desde la interfaz. El repositorio incluye el esquema, el código de importación y las pruebas con datos sintéticos. La colección física, el historial comercial y sus copias de seguridad pertenecen al almacenamiento local del usuario.
+La base de datos se crea automáticamente en `data/tcg.sqlite3` al iniciar la aplicación si el archivo todavía no existe. Cada instalación conserva su propia colección, decks, carpetas, valoraciones e historial comercial en ese archivo local. El repositorio incluye el esquema, el código de importación y las pruebas con datos sintéticos.
+
+**Por ahora, el único formato admitido para importar una colección física es el CSV completo de Sorted.** Se admiten las filas de Magic y Gundam, con sus carpetas y decks. Las listas de decks de otras fuentes se pueden consultar en Deck Builder, dentro de su flujo independiente de análisis y planificación.
 
 ## Requisitos
 
@@ -23,9 +24,11 @@ La base de datos se crea automáticamente en `data/tcg.sqlite3` al iniciar la ap
 
 ## Uso en Windows
 
-### Interfaz gráfica
+### Instalar e iniciar
 
-Desde la carpeta del proyecto, ejecuta:
+1. Descarga la distribución ZIP limpia desde [Releases de TCG Manager](https://github.com/keonyx/TCG-Manager/releases) y descomprímela en una carpeta propia. También puedes clonar este repositorio si tienes acceso.
+2. Instala Python 3.9 o posterior si aún no está disponible.
+3. Abre PowerShell desde la carpeta descomprimida o clonada y ejecuta:
 
 ```powershell
 py -3 gui.py
@@ -34,6 +37,19 @@ py -3 gui.py
 La interfaz se abre en el navegador en `http://127.0.0.1:8765`. Permite consultar el inventario en tabla y galería, filtrar por juego, edición y disponibilidad, explorar los decks físicos y sus secciones, revisar el detalle de cada carta y consultar el historial de importaciones y sincronizaciones. Los botones de importación, sincronización y exportación utilizan la misma base SQLite y las reglas de las versiones anteriores.
 
 La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servidor se detiene con Ctrl+C en su consola.
+
+### Primera importación desde Sorted
+
+1. Abre [Sorted: TCG Collection Manager](https://play.google.com/store/apps/details?id=com.ccc.tcgsorted) en tu teléfono ([iOS](https://apps.apple.com/app/sorted-tcg-collection-manager/id6756323940)). Utiliza su función de exportación y elige **CSV** para exportar toda tu colección de Magic y Gundam, incluyendo las carpetas, decks, cantidades, condiciones y variantes.
+2. Guarda o transfiere el archivo CSV a tu equipo. Conserva las columnas originales y la codificación UTF-8. La exportación puede incluir Magic, Gundam o ambos juegos; las filas de otros juegos de Sorted aún no son compatibles.
+3. Inicia TCG Manager y pulsa **Importar CSV** en la barra superior.
+4. Selecciona el archivo exportado de Sorted. En **Moneda de los precios**, elige USD, CLP, EUR o **No confirmada** si desconoces la moneda de la exportación.
+5. Marca **Confirmo que es una exportación de toda la colección** y pulsa **Importar instantánea**.
+6. Revisa las cantidades en **Colección** y las listas en **Carpetas** y **Mis decks**. Pulsa **Sincronizar** para recuperar los datos de Magic desde Scryfall y de Gundam desde Deckodex. Cuando termine la consulta en línea, revisa las coincidencias pendientes en **Actividad**.
+
+El importador conserva las columnas de identidad de Sorted, como `Collection`, `List Type`, `List Name`, `Card Name`, `Set Code`, `Card Number`, `Printing`, `Language`, `Condition`, `Quantity`, `Format` y `Board`, junto con las columnas de precios y listas padre. Usa la exportación original en lugar de crear manualmente un CSV genérico. Los precios pueden quedar sin confirmar y se pueden actualizar posteriormente en TCG Manager.
+
+Para actualizar tu inventario, vuelve a exportar toda la colección desde Sorted y repite la importación. TCG Manager conserva el historial y comprueba que la instantánea sea completa antes de aplicar los cambios.
 
 ### Organizar carpetas y decks
 
@@ -111,10 +127,12 @@ py -3 tcg.py review
 py -3 tcg.py catalog-status
 ```
 
-El paquete local de distribución 0.7.0 incluye una instantánea de la colección actual de 6.033 cartas, con 10 decks y 6 carpetas, las valoraciones de mercado e incidencias de revisión física, el historial comercial, los planes de deck guardados y los informes de validación del lanzamiento. Las infracciones de construcción se pueden revisar y corregir desde Mis decks. El repositorio Git contiene el código y las pruebas. Para crear o actualizar tu base, exporta toda la colección desde Sorted y ejecuta:
+También puedes importar una exportación completa de Sorted mediante la línea de comandos:
 
 ```powershell
 py -3 tcg.py import "C:\ruta\Sorted_collection.csv" --full
+py -3 tcg.py summary
+py -3 tcg.py catalog-sync
 ```
 
 Cada importación reemplaza el estado vigente y conserva el historial. Un CSV incompleto se rechaza si desaparecen listas existentes; `--allow-missing-lists` solo debe usarse cuando esas listas se eliminaron o renombraron intencionalmente.
@@ -126,6 +144,16 @@ py -3 -m unittest discover -s tests -v
 ```
 
 Las pruebas usan datos sintéticos y bases temporales, por lo que pueden ejecutarse desde una copia limpia del repositorio sin acceder a la colección.
+
+## Generar un paquete para compartir
+
+Desde la carpeta del proyecto, ejecuta:
+
+```powershell
+py -3 build_distribution.py
+```
+
+El comando genera `dist/tcg-manager-v0.7.0-compartir.zip` con el código, el README, las pruebas y una base SQLite inicial vacía creada desde el esquema. El paquete se puede distribuir y descomprimir en una carpeta nueva en otro equipo. El inventario, los CSV importados y las copias de seguridad de la instalación de origen se mantienen en sus archivos locales.
 
 ## Catálogos externos (0.2.0)
 
@@ -151,7 +179,7 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 
 | Versión | Funcionalidades y mejoras principales |
 | --- | --- |
-| **0.1.0** | Primera base de inventario SQLite, importación transaccional de exportaciones completas de Sorted, conservación del historial y protección ante CSV inválidos, duplicados y desaparición de listas. Base inicial de 133 cartas de Magic y Gundam. Ocho pruebas de regresión. |
+| **0.1.0** | Primera base de inventario SQLite, importación transaccional de exportaciones completas de Sorted, conservación del historial y protección ante CSV inválidos, duplicados y desaparición de listas. Prueba piloto de importación de 133 cartas de Magic y Gundam. Ocho pruebas de regresión. |
 | **0.2.0** | Sincronización con Scryfall para Magic y Deckodex para Gundam, identificación de impresiones y artes alternativas, caché, metadatos, exportación enriquecida y registro de errores. Se verificaron 85 de 85 impresiones y 15 pruebas automatizadas. |
 | **0.3.0** | Interfaz web local, vistas de colección y galería, búsqueda y filtros, importación y sincronización desde el navegador, edición de carpetas y decks, agrupación de copias y validación de formatos de ambos juegos. Se verificó la importación completa de 6.033 cartas. |
 | **0.4.0** | Gestión de ventas e intercambios de múltiples cartas, valoración por moneda, registro de cartas recibidas, ajustes de stock, historial, anulación de operaciones y conciliación con futuras importaciones de Sorted. |
