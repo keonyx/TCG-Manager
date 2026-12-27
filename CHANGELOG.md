@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.7.0-dev
+## 0.7.0 — 2026-12-27
 
 - Segunda ampliación del simulador: pila de Magic con respuestas, contrarrestos de hechizos y habilidades, costes y objetivos fijados al activar o lanzar, Auras sencillas, Landfall, Earthbend, recuperación y efectos estáticos específicos. Gundam incluye activaciones de Impulse, Sword Impulse desde trash, bases y uso alternativo de comandos como pilotos. Informes con contadores de pila, secuencias controladas y activaciones por interacción.
 - Primera ampliación del simulador con habilidades y hechizos reconocidos, disparos de eventos, robo, zonas de descarte, aceleración, daño y combate con palabras clave. Magic incluye el combo recíproco de ganancia y pérdida de vida; Gundam incorpora Main, Action, Burst, Deploy, vínculos y recuperación de unidades. El informe registra activaciones, cobertura y comprobación controlada de combos.
+- Validación de lanzamiento: 94 pruebas automatizadas superadas y 7.000 simulaciones reproducibles sobre los diez decks, con los mismos resultados que el modelo de desarrollo. Integridad SQLite esquema 7 comprobada. Se conservaron las 6.033 cartas, las 2.338 impresiones, los 10 decks, las 6 carpetas y las valoraciones de mercado. El usuario revisará físicamente las infracciones de construcción y las 26 impresiones pendientes de precio. El simulador conserva su carácter experimental.
 
 ## 0.6.0 — 2026-12-26
 

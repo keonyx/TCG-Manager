@@ -11,7 +11,7 @@ import deck_validation as rules
 import simulator_effects as effects
 
 
-MODEL = "0.7.0-alpha.2"
+MODEL = "0.7.0"
 COLORS = frozenset("WUBRGC")
 METRICS = ("resources", "spent", "played", "hand", "board", "power", "linked", "attack", "defense", "playable")
 
