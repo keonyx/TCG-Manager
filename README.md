@@ -2,6 +2,20 @@
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. Sorted es la fuente del inventario físico; SQLite conserva cantidades, decks, variantes e historial de cada exportación completa.
 
+## Juegos y base inicial de cartas
+
+TCG Manager empezó con una exportación de Sorted de 133 cartas físicas y 85 impresiones distintas. La evolución del inventario registrado hasta el cierre de la versión 0.7.0 se resume a continuación.
+
+| Juego | Cartas iniciales (0.1.0) | Impresiones iniciales | Cartas registradas (0.7.0) | Impresiones registradas | Decks | Carpetas |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Magic: The Gathering | 24 | 24 | 3.814 | 1.850 | 8 | 3 |
+| Gundam Card Game | 109 | 61 | 2.219 | 488 | 2 | 3 |
+| **Total** | **133** | **85** | **6.033** | **2.338** | **10** | **6** |
+
+Una impresión identifica la carta por juego, edición, número de coleccionista, acabado e idioma. Las cantidades representan copias físicas. El registro de Magic se enriquece con Scryfall y el de Gundam con Deckodex. Ambos catálogos proporcionan los datos necesarios para la validación y el análisis de decks, y se complementan con referencias de precios de Scryfall y TCGCSV.
+
+La base de datos se crea automáticamente en `data/tcg.sqlite3` al iniciar la aplicación. Desde una copia nueva de este repositorio, puedes importar una exportación CSV completa de Sorted y sincronizar los catálogos de ambos juegos desde la interfaz. El repositorio incluye el esquema, el código de importación y las pruebas con datos sintéticos. La colección física, el historial comercial y sus copias de seguridad pertenecen al almacenamiento local del usuario.
+
 ## Requisitos
 
 - Python 3.9 o posterior.
@@ -133,13 +147,17 @@ La vista `enriched_inventory` y la exportación enriquecida incluyen metadatos, 
 
 La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserva una copia de seguridad de tu SQLite antes de actualizar. Las carpetas `data/` y `dist/` se excluyen de Git.
 
-## Hoja de ruta
+## Historial de versiones
 
-- **0.1.0:** inventario SQLite, importación CSV e historial.
-- **0.2.0:** integración de Scryfall y Deckodex para enriquecer el catálogo.
-- **0.3.0:** interfaz gráfica local, organización por carpetas, agrupación de cartas, edición y validación de decks.
-- **0.4.0:** ventas e intercambios, historial comercial y conciliación del inventario.
-- **0.5.0:** Deck Builder inteligente, planes persistentes y optimización de decks existentes con cartas locales y opciones de catálogo externas.
-- **0.6.0:** simulador experimental de entrenamiento y duelos, evaluación comparativa de mejoras locales, agrupación por impresión exacta y actualización de precios con historial y revisión de incidencias.
-- **0.7.0:** simulador experimental ampliado con pila de Magic, habilidades, efectos, interacciones y combos de ambos juegos, con informes de activaciones, cobertura y escenarios controlados.
+| Versión | Funcionalidades y mejoras principales |
+| --- | --- |
+| **0.1.0** | Primera base de inventario SQLite, importación transaccional de exportaciones completas de Sorted, conservación del historial y protección ante CSV inválidos, duplicados y desaparición de listas. Base inicial de 133 cartas de Magic y Gundam. Ocho pruebas de regresión. |
+| **0.2.0** | Sincronización con Scryfall para Magic y Deckodex para Gundam, identificación de impresiones y artes alternativas, caché, metadatos, exportación enriquecida y registro de errores. Se verificaron 85 de 85 impresiones y 15 pruebas automatizadas. |
+| **0.3.0** | Interfaz web local, vistas de colección y galería, búsqueda y filtros, importación y sincronización desde el navegador, edición de carpetas y decks, agrupación de copias y validación de formatos de ambos juegos. Se verificó la importación completa de 6.033 cartas. |
+| **0.4.0** | Gestión de ventas e intercambios de múltiples cartas, valoración por moneda, registro de cartas recibidas, ajustes de stock, historial, anulación de operaciones y conciliación con futuras importaciones de Sorted. |
+| **0.5.0** | Deck Builder inteligente a partir de la colección local o de listas publicadas, consulta de cartas faltantes, planes persistentes, análisis y optimización de decks existentes, propuestas con cartas locales o de catálogo externo y aplicación de mejoras con control del stock. 64 pruebas automatizadas superadas. |
+| **0.6.0** | Agrupación por impresión exacta, precios editables y actualizables desde Scryfall y TCGCSV, historial de valoraciones y revisión de incidencias. Primera versión del simulador de entrenamiento, duelos y comparación de mejoras. 77 pruebas y 5.000 partidas verificadas. |
+| **0.7.0** | Ampliación del simulador con pila de Magic, prioridades, contrarrestos, costes, objetivos, efectos activados y combos. Gundam incorpora efectos de Deploy, Burst, vínculos, comandos como pilotos y recuperación de unidades. Informes de cobertura y secuencias controladas, con 94 pruebas y 7.000 partidas verificadas. |
+
+Consulta el [CHANGELOG](CHANGELOG.md) para conocer el detalle de cada lanzamiento. Las etiquetas Git `v0.1.0` a `v0.7.0` permiten consultar el código de cada versión.
 
