@@ -127,6 +127,14 @@ CREATE TABLE IF NOT EXISTS import_folder_scopes (
   location_id INTEGER NOT NULL REFERENCES locations(id)
 );
 
+CREATE TABLE IF NOT EXISTS import_additions (
+  import_id INTEGER PRIMARY KEY REFERENCES imports(id),
+  mode TEXT NOT NULL CHECK(mode IN ('missing', 'all')),
+  binder_name TEXT NOT NULL DEFAULT '',
+  skipped_quantity INTEGER NOT NULL CHECK(skipped_quantity >= 0),
+  added_quantity INTEGER NOT NULL CHECK(added_quantity >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS import_location_origins (
   import_id INTEGER NOT NULL REFERENCES imports(id),
   location_id INTEGER NOT NULL REFERENCES locations(id),

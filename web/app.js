@@ -264,7 +264,7 @@ function renderActivity() {
       `${priceJob.updated} valoraciones registradas · ${priceJob.unchanged} sin cambios · ${priceJob.manual} manuales conservadas · ${priceJob.unavailable} sin coincidencia/precio · ${priceJob.errors} errores`))] : []),
     activityBox(`Precios pendientes de mercado (${priceIssues.length})`,priceIssues.map(row=>event(`${row.card_name} · ${row.set_code} ${row.collector_number}`,`${row.price_issue} · ${dateLabel(row.price_issue_at)}`)).join("")),
     activityBox("Importaciones de colección", state.imports.map(row => event(row.filename,
-      `${priceSourceName(row.source)} · ${row.folder_scope ? `Carpeta: ${row.folder_scope}` : row.game_scope ? gameName(row.game_scope) : "Colección completa"} · ${dateLabel(row.imported_at)} · ${row.total_quantity} cartas en total`)).join("")),
+      `${priceSourceName(row.source)} · ${row.folder_scope ? `Carpeta: ${row.folder_scope}` : row.game_scope ? gameName(row.game_scope) : "Colección completa"} · ${dateLabel(row.imported_at)} · ${row.merge_mode ? `${row.added_quantity} añadidas, ${row.skipped_quantity} ya existentes · ` : ""}${row.total_quantity} cartas en total`)).join("")),
     activityBox("Catálogos externos", state.runs.map(row => event(dateLabel(row.completed_at || row.started_at),
       `${row.matched} coincidencias · ${row.unmatched} pendientes · ${row.errors} errores`)).join("")),
     activityBox("Cobertura del catálogo", coverage),
@@ -1179,6 +1179,8 @@ $("card-dialog").addEventListener("click",event=> { if(event.target === $("card-
 function updateImportSource() {
   const source = $("import-source").value;
   const binder = source === "manabox" && $("manabox-mode").value === "binder";
+  const merge = source === "manabox" ? $("manabox-strategy").value : "";
+  $("manabox-strategy-field").hidden = source !== "manabox";
   $("manabox-mode-field").hidden = source !== "manabox";
   $("binder-name-field").hidden = !binder;
   $("binder-name").required = binder;
@@ -1192,11 +1194,12 @@ function updateImportSource() {
     manabox: "Importa toda tu colección física de Magic desde ManaBox. Las listas de seguimiento se omiten; los decks registrados sin formato se conservan como carpetas. Gundam se conserva.",
     dragon_shield: "Importa el CSV completo de Magic de Dragon Shield, con sus carpetas e impresiones. Gundam se conserva."
   };
-  $("import-scope").textContent = binder ? "Actualiza solo la carpeta indicada de Magic. Conserva las demás carpetas y las operaciones comerciales pendientes." : scopeText[source];
-  $("import-confirm-text").textContent = binder ? "Confirmo que el CSV contiene todas las cartas físicas de esta carpeta." : scope ? `Confirmo que la exportación incluye toda mi colección de ${gameName(scope)}.` : "Confirmo que es una exportación de toda la colección.";
+  $("import-scope").textContent = merge === "all" ? "Añade todas las copias del CSV a la colección actual. Si coincide un nombre de carpeta, se crea una carpeta adicional. Las existencias y operaciones anteriores se conservan." : merge === "missing" ? "Añade las cantidades que superen las existencias por impresión de Magic. Conserva las carpetas, valoraciones y operaciones anteriores." : binder ? "Actualiza solo la carpeta indicada de Magic. Conserva las demás carpetas y las operaciones comerciales pendientes." : scopeText[source];
+  $("import-confirm-text").textContent = merge === "all" ? "Confirmo que las cartas de este CSV son copias físicas adicionales a mi colección actual." : merge === "missing" ? "Confirmo que deseo añadir solo las cantidades faltantes del CSV." : binder ? "Confirmo que el CSV contiene todas las cartas físicas de esta carpeta." : scope ? `Confirmo que la exportación incluye toda mi colección de ${gameName(scope)}.` : "Confirmo que es una exportación de toda la colección.";
+  $("submit-import").textContent = merge ? "Añadir a la colección" : "Importar instantánea";
   $("full-confirm").checked = false;
   $("allow-missing-lists").checked = false;
-  $("allow-missing-lists").disabled = binder;
+  $("allow-missing-lists").disabled = binder || Boolean(merge);
   $("currency").disabled = source === "manabox";
   $("currency").value = source === "manabox" ? "" : (state.imports.find(item=>(item.source || "sorted") === source && (item.game_scope || "") === scope)?.currency || "");
   const pending = state.operations.filter(isPendingOperation);
@@ -1205,12 +1208,13 @@ function updateImportSource() {
   $("reconcile-confirm").checked = false;
   $("reconcile-items").innerHTML = pending.map(operation=>{
     const outsideScope = scope && operation.lines.some(line=>line.game !== scope);
-    return `<label class="check"><input type="checkbox" data-reconcile-id="${operation.id}" ${binder || outsideScope ? "disabled" : ""}> #${operation.id} · ${operation.kind === "sale" ? "Venta" : "Intercambio"} · ${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}${binder ? " · Se conserva pendiente" : outsideScope ? " · Se conserva pendiente (incluye otro juego)" : ""}</label>`;
+    return `<label class="check"><input type="checkbox" data-reconcile-id="${operation.id}" ${binder || merge || outsideScope ? "disabled" : ""}> #${operation.id} · ${operation.kind === "sale" ? "Venta" : "Intercambio"} · ${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}${binder || merge ? " · Se conserva pendiente" : outsideScope ? " · Se conserva pendiente (incluye otro juego)" : ""}</label>`;
   }).join("");
 }
 $("import-source").addEventListener("change",updateImportSource);
 $("import-game").addEventListener("change",updateImportSource);
 $("manabox-mode").addEventListener("change",updateImportSource);
+$("manabox-strategy").addEventListener("change",updateImportSource);
 $("csv-file").addEventListener("change",()=>{
   if ($("import-source").value === "manabox" && $("manabox-mode").value === "binder" && !$("binder-name").value) $("binder-name").value = $("csv-file").files[0]?.name.replace(/\.csv$/i, "") || "";
 });
@@ -1236,11 +1240,13 @@ $("import-form").addEventListener("submit",async event=>{
       "X-Import-Game":$("import-source").value === "sorted" ? $("import-game").value : "mtg",
       "Content-Type":"application/octet-stream"};
     if ($("import-source").value === "manabox" && $("manabox-mode").value === "binder") headers["X-Import-Binder"] = encodeURIComponent($("binder-name").value);
+    if ($("import-source").value === "manabox" && $("manabox-strategy").value) headers["X-Import-Merge"] = $("manabox-strategy").value;
     if (!$("commerce-reconcile").hidden) headers["X-Commerce-Reconcile"] = JSON.stringify(reconcile);
     const result = await api("/api/import",{method:"POST",headers,body:file});
     $("import-dialog").close();
     await reload();
-    notice(result.status === "unchanged" ? "Esta instantánea ya estaba importada." :
+    notice(result.status === "unchanged" ? "Esta instantánea ya estaba importada." : result.merge_mode ?
+      `Colección ampliada: ${result.imported_quantity} cartas añadidas · ${result.skipped_quantity} ya existentes · ${result.quantity} en total.${result.warnings.length ? " Revisa las advertencias en Actividad." : ""}` :
       `Importación completada: ${result.imported_quantity ?? result.quantity} cartas${result.scope ? ` de ${gameName(result.scope)} · ${result.quantity} en total` : ""}.${result.warnings.length ? " Revisa las advertencias en Actividad." : ""}`);
   } catch(error) { $("import-error").textContent=error.message; }
   finally { $("submit-import").disabled=false; }

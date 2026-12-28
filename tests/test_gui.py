@@ -128,6 +128,29 @@ class GuiTests(unittest.TestCase):
         self.assertEqual({row["location"]: row["quantity"] for row in self.get_state()["rows"]},
                          {"Magic binder": 2, "Colección individual": 2, "Gundam": 3})
 
+    def test_manabox_accumulative_web_import(self):
+        token = self.get_state()["token"]
+        with urlopen(self.import_request(token), timeout=5) as response:
+            self.assertEqual(json.load(response)["quantity"], 2)
+        row = {"Name": "Test Card", "Set code": "TST", "Collector number": "7", "Foil": "normal",
+               "Quantity": "3", "Condition": "near_mint", "Language": "en"}
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=list(row))
+        writer.writeheader(); writer.writerow(row)
+        headers = {"X-TCG-Token": token, "X-Filename": "ManaBox.csv", "X-Full-Snapshot": "yes",
+                   "X-Import-Source": "manabox", "X-Import-Binder": quote("Nuevo binder"), "X-Import-Merge": "all",
+                   "Content-Type": "application/octet-stream"}
+        request = Request(self.url + "/api/import", data=buffer.getvalue().encode(), headers=headers, method="POST")
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual((result["quantity"], result["imported_quantity"], result["merge_mode"]), (5, 3, "all"))
+        with urlopen(request, timeout=5) as response:
+            self.assertEqual(json.load(response)["status"], "unchanged")
+        state = self.get_state()
+        self.assertEqual(state["imports"][0]["folder_scope"], "Nuevo binder")
+        self.assertEqual(state["imports"][0]["added_quantity"], 3)
+        self.assertEqual({r["location"]: r["quantity"] for r in state["rows"]}, {"Test Commander": 2, "Nuevo binder": 3})
+
     def test_rejects_unconfirmed_and_cross_origin_import(self):
         token = self.get_state()["token"]
         cases = [(self.import_request("invalid"), 403),

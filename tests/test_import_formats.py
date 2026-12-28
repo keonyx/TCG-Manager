@@ -163,6 +163,43 @@ class ImportFormatTests(unittest.TestCase):
         self.assertEqual(self.rows()[0]["quantity"], 3)
         self.assertIsNone(self.db.execute("SELECT reconciled_import_id FROM commerce_operations").fetchone()[0])
 
+    def test_accumulative_manabox_full_import_preserves_existing_stock_and_provenance(self):
+        self.gundam_stock()
+        dragon = self.csv_file("Dragon.csv", [self.dragon_row()])
+        tcg.import_snapshot(self.db, dragon, source="dragon_shield", currency="EUR")
+        before = {tuple(row)[1:] for row in self.db.execute("SELECT * FROM inventory")}
+        path = self.csv_file("ManaBox.csv", [self.mana_row(**{"Binder Name": "Magic binder", "Quantity": "2"}),
+                    self.mana_row(**{"Binder Name": "New folder", "Quantity": "3"}),
+                    self.mana_row(**{"Binder Name": "Wishlist", "Binder Type": "list", "Quantity": "25"})])
+        result = tcg.import_snapshot(self.db, path, source="manabox", merge_mode="all")
+        self.assertEqual((result["imported_quantity"], result["quantity"], result["skipped_quantity"]), (5, 12, 0))
+        after = {tuple(row)[1:] for row in self.db.execute("SELECT * FROM inventory")}
+        self.assertTrue(before <= after)
+        rows = {row["location"]: row for row in self.rows()}
+        self.assertEqual((rows["Magic binder"]["quantity"], rows["Magic binder"]["currency"], rows["Magic binder"]["import_source"]),
+                         (3, "EUR", "dragon_shield"))
+        self.assertEqual(rows["Magic binder · ManaBox"]["quantity"], 2)
+        self.assertEqual(rows["New folder"]["quantity"], 3)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM price_history WHERE location='Magic binder'").fetchone()[0], 1)
+        replay = tcg.import_snapshot(self.db, path, source="manabox", merge_mode="all")
+        self.assertEqual((replay["status"], replay["quantity"], replay["imported_quantity"]), ("unchanged", 12, 0))
+        self.assertEqual(tcg.import_snapshot(self.db, path, source="manabox", merge_mode="missing")["status"], "unchanged")
+        with self.assertRaisesRegex(tcg.SnapshotImportError, "Faltan listas"):
+            tcg.import_snapshot(self.db, path, source="manabox")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_accumulative_missing_counts_global_printing_quantity_once(self):
+        self.gundam_stock()
+        tcg.import_snapshot(self.db, self.csv_file("Dragon.csv", [self.dragon_row()]), source="dragon_shield", currency="EUR")
+        path = self.csv_file("ManaBox.csv", [self.mana_row(**{"Binder Name": "Folder A", "Quantity": "2"}),
+                    self.mana_row(**{"Binder Name": "Folder B", "Quantity": "3"}),
+                    self.mana_row(**{"Binder Name": "Folder A", "Foil": "foil", "Quantity": "1"})])
+        result = tcg.import_snapshot(self.db, path, source="manabox", merge_mode="missing")
+        self.assertEqual((result["source_quantity"], result["imported_quantity"], result["skipped_quantity"], result["quantity"]), (6, 3, 3, 10))
+        self.assertEqual(sum(row["quantity"] for row in self.rows() if row["game"]=="mtg" and row["finish"]=="Normal"), 5)
+        self.assertEqual(tcg.import_snapshot(self.db, path, source="manabox", merge_mode="missing")["status"], "unchanged")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_mixed_game_pending_operation_cannot_be_reconciled_by_magic_import(self):
         self.gundam_stock()
         stock = organizer.inventory_state(self.db)[0][0]

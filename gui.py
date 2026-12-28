@@ -61,9 +61,12 @@ class Application:
             db.execute("BEGIN")
             rows, lists, conflicts = organizer.inventory_state(db)
             validations = deck_validation.validate_decks(db, rows, lists)
-            imports = query_rows(db, "SELECT i.*, COALESCE(s.source,'sorted') AS source, s.game_scope, l.name AS folder_scope "
+            imports = query_rows(db, "SELECT i.*, COALESCE(s.source,'sorted') AS source, s.game_scope, "
+                                    "COALESCE(l.name,NULLIF(a.binder_name,'')) AS folder_scope, a.mode AS merge_mode, "
+                                    "a.added_quantity, a.skipped_quantity "
                                     "FROM imports i LEFT JOIN import_sources s ON s.import_id=i.id "
                                     "LEFT JOIN import_folder_scopes f ON f.import_id=i.id LEFT JOIN locations l ON l.id=f.location_id "
+                                    "LEFT JOIN import_additions a ON a.import_id=i.id "
                                     "ORDER BY i.id DESC LIMIT 30")
             warnings = query_rows(db, "SELECT code, detail FROM import_warnings WHERE "
                                       "import_id=(SELECT MAX(id) FROM imports)")
@@ -91,7 +94,7 @@ class Application:
             db.execute("BEGIN")
             return operation(db, data, self.db_path.parent / "cache")
 
-    def import_csv(self, name, raw, currency, reconcile_ids=None, source="sorted", allow_missing_lists=False, game_scope=None, binder_name=None):
+    def import_csv(self, name, raw, currency, reconcile_ids=None, source="sorted", allow_missing_lists=False, game_scope=None, binder_name=None, merge_mode=None):
         if not self.write_lock.acquire(blocking=False):
             raise RuntimeError("Hay otra operación en curso.")
         try:
@@ -107,7 +110,7 @@ class Application:
                 with closing(self.connect()) as db:
                     return tcg.import_snapshot(db, file, currency=currency, reconcile_ids=reconcile_ids,
                                                source=source, allow_missing_lists=allow_missing_lists, game_scope=game_scope,
-                                               binder_name=binder_name)
+                                               binder_name=binder_name, merge_mode=merge_mode)
         finally:
             self.write_lock.release()
 
@@ -239,7 +242,8 @@ class Handler(BaseHTTPRequestHandler):
                                         raw, currency, reconcile_ids, source=source,
                                         allow_missing_lists=self.headers.get("X-Allow-Missing-Lists") == "yes",
                                         game_scope=self.headers.get("X-Import-Game") or None,
-                                        binder_name=unquote(self.headers["X-Import-Binder"]) if "X-Import-Binder" in self.headers else None)
+                                        binder_name=unquote(self.headers["X-Import-Binder"]) if "X-Import-Binder" in self.headers else None,
+                                        merge_mode=self.headers.get("X-Import-Merge") or None)
                 self.send_json(200, result)
             elif path == "/api/sync":
                 app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
