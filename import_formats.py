@@ -152,8 +152,8 @@ def dragon_shield_row(row, line, warnings):
 FORMATS = {
     "sorted": ImportFormat("sorted", "Sorted", "", frozenset(FIELDS), sorted_row),
     "manabox": ImportFormat("manabox", "ManaBox (Magic)", "mtg", frozenset({
-        "Binder Name", "Binder Type", "Name", "Set code", "Collector number", "Foil", "Quantity", "Condition", "Language",
-    }), manabox_row, frozenset({"Set name", "Rarity", "Purchase price", "Proxy"})),
+        "Name", "Set code", "Collector number", "Foil", "Quantity", "Condition", "Language",
+    }), manabox_row, frozenset({"Binder Name", "Binder Type", "Set name", "Rarity", "Purchase price", "Proxy"})),
     "dragon_shield": ImportFormat("dragon_shield", "Dragon Shield (Magic)", "mtg", frozenset({
         "Folder Name", "Quantity", "Card Name", "Set Code", "Card Number", "Condition", "Printing", "Language",
     }), dragon_shield_row, frozenset({"Set Name", "Rarity", "Trade Quantity", "MARKET", "TREND"})),

@@ -141,6 +141,8 @@
     <form id="import-form">
       <label class="field-label" for="import-source">Aplicación de origen</label>
       <select id="import-source"><option value="sorted">Sorted · Magic y Gundam</option><option value="manabox">ManaBox · Magic</option><option value="dragon_shield">Dragon Shield · Magic</option></select>
+      <div id="manabox-mode-field" hidden><label class="field-label" for="manabox-mode">Tipo de exportación</label><select id="manabox-mode"><option value="collection">Colección completa</option><option value="binder">Carpeta individual</option></select></div>
+      <div id="binder-name-field" hidden><label class="field-label" for="binder-name">Nombre de la carpeta física</label><input id="binder-name" type="text" placeholder="Nombre de la carpeta"></div>
       <div id="import-game-field"><label class="field-label" for="import-game">Colección a actualizar</label><select id="import-game"><option value="">Magic y Gundam</option><option value="mtg">Solo Magic</option><option value="gun">Solo Gundam</option></select></div>
       <p id="import-scope">Selecciona una exportación completa de Sorted con todas tus carpetas y decks.</p>
       <label class="field-label" for="csv-file">Archivo CSV</label><input required type="file" id="csv-file" accept=".csv,text/csv">

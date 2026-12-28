@@ -101,6 +101,68 @@ class ImportFormatTests(unittest.TestCase):
         self.assertEqual(sum(row["quantity"] for row in self.rows()), 6)
         self.assertEqual(self.rows()[0]["game"], "gun")
 
+    def test_manabox_individual_binder_preserves_other_folders_and_sources(self):
+        self.gundam_stock()
+        dragon = self.csv_file("Dragon.csv", [self.dragon_row()])
+        tcg.import_snapshot(self.db, dragon, source="dragon_shield", currency="EUR")
+        individual = self.mana_row(**{"Misprint": "false", "Altered": "false", "Signed": "false", "Added": "2026-01-01"})
+        del individual["Binder Name"], individual["Binder Type"]
+        path = self.csv_file("Binder.csv", [individual])
+        with self.assertRaisesRegex(tcg.SnapshotImportError, "individual"):
+            tcg.import_snapshot(self.db, path, source="manabox")
+        result = tcg.import_snapshot(self.db, path, source="manabox", binder_name="Folder A")
+        self.assertEqual((result["quantity"], result["imported_quantity"], result["folder_scope"]), (9, 2, "Folder A"))
+        self.assertEqual(tcg.import_snapshot(self.db, path, source="manabox", binder_name="Folder A")["status"], "unchanged")
+        tcg.import_snapshot(self.db, path, source="manabox", binder_name="Folder B")
+        updated = self.csv_file("BinderUpdated.csv", [dict(individual, Quantity="4")])
+        tcg.import_snapshot(self.db, updated, source="manabox", binder_name="Folder A")
+        by_location = {r["location"]: (r["quantity"], r["import_source"], r["currency"], r["market_price_minor"]) for r in self.rows()}
+        self.assertEqual(by_location, {"Gundam Venta": (4, "sorted", "USD", 125), "Magic binder": (3, "dragon_shield", "EUR", 175),
+                                       "Folder A": (4, "manabox", None, None), "Folder B": (2, "manabox", None, None)})
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM price_history WHERE location='Magic binder'").fetchone()[0], 1)
+        self.assertEqual({r["name"]: r["import_source"] for r in organizer.list_records(self.db).values()},
+                         {name: values[1] for name, values in by_location.items()})
+        # An unrelated game update preserves the location-level provenance.
+        gundam = dict.fromkeys(tcg.FIELDS, "")
+        gundam.update({"Collection": "gun", "List Type": "Folder", "List Name": "Gundam Venta",
+                       "Card Name": "Test Gundam", "Set Code": "GD99", "Set Name": "Test",
+                       "Card Number": "GD99-001", "Quantity": "5", "Printing": "Normal",
+                       "Condition": "NearMint", "Language": "en", tcg.MARKET: "1.25"})
+        tcg.import_snapshot(self.db, self.csv_file("GunUpdated.csv", [gundam]), currency="USD", game_scope="gun")
+        by_location["Gundam Venta"] = (5, "sorted", "USD", 125)
+        self.assertEqual({r["location"]: (r["quantity"], r["import_source"], r["currency"], r["market_price_minor"]) for r in self.rows()}, by_location)
+        self.assertEqual(tcg.import_snapshot(self.db, updated, source="manabox", binder_name="Folder A")["status"], "unchanged")
+        with self.assertRaisesRegex(tcg.SnapshotImportError, "histórica"):
+            tcg.import_snapshot(self.db, path, source="manabox", binder_name="Folder A")
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_individual_binder_requires_correct_metadata_and_scope(self):
+        whole = self.csv_file("Whole.csv", [self.mana_row()])
+        with self.assertRaisesRegex(tcg.SnapshotImportError, "colección completa"):
+            tcg.import_snapshot(self.db, whole, source="manabox", binder_name="Folder A")
+        incomplete = self.mana_row()
+        del incomplete["Binder Type"]
+        with self.assertRaisesRegex(tcg.SnapshotImportError, "incompletas"):
+            tcg.import_snapshot(self.db, self.csv_file("Incomplete.csv", [incomplete]), source="manabox", binder_name="Folder A")
+        with self.assertRaisesRegex(tcg.SnapshotImportError, "nombre válido"):
+            tcg.import_snapshot(self.db, whole, source="manabox", binder_name=" ")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM imports").fetchone()[0], 0)
+
+    def test_individual_binder_preserves_pending_operations(self):
+        self.gundam_stock()
+        stock = organizer.inventory_state(self.db)[0][0]
+        with self.db:
+            sale = commerce.register(self.db, {"request_id": "binder-sale", "kind": "sale", "currency": "USD",
+                "outgoing": [{"stock_key": stock["stock_key"], "quantity": 1, "unit_value": "1.25"}]})
+        individual = self.mana_row()
+        del individual["Binder Name"], individual["Binder Type"]
+        path = self.csv_file("Individual.csv", [individual])
+        with self.assertRaisesRegex(tcg.SnapshotImportError, "operaciones comerciales pendientes"):
+            tcg.import_snapshot(self.db, path, source="manabox", binder_name="Folder A", reconcile_ids=[sale["id"]])
+        tcg.import_snapshot(self.db, path, source="manabox", binder_name="Folder A", reconcile_ids=[])
+        self.assertEqual(self.rows()[0]["quantity"], 3)
+        self.assertIsNone(self.db.execute("SELECT reconciled_import_id FROM commerce_operations").fetchone()[0])
+
     def test_mixed_game_pending_operation_cannot_be_reconciled_by_magic_import(self):
         self.gundam_stock()
         stock = organizer.inventory_state(self.db)[0][0]

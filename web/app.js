@@ -264,7 +264,7 @@ function renderActivity() {
       `${priceJob.updated} valoraciones registradas · ${priceJob.unchanged} sin cambios · ${priceJob.manual} manuales conservadas · ${priceJob.unavailable} sin coincidencia/precio · ${priceJob.errors} errores`))] : []),
     activityBox(`Precios pendientes de mercado (${priceIssues.length})`,priceIssues.map(row=>event(`${row.card_name} · ${row.set_code} ${row.collector_number}`,`${row.price_issue} · ${dateLabel(row.price_issue_at)}`)).join("")),
     activityBox("Importaciones de colección", state.imports.map(row => event(row.filename,
-      `${priceSourceName(row.source)} · ${row.game_scope ? gameName(row.game_scope) : "Colección completa"} · ${dateLabel(row.imported_at)} · ${row.total_quantity} cartas en total`)).join("")),
+      `${priceSourceName(row.source)} · ${row.folder_scope ? `Carpeta: ${row.folder_scope}` : row.game_scope ? gameName(row.game_scope) : "Colección completa"} · ${dateLabel(row.imported_at)} · ${row.total_quantity} cartas en total`)).join("")),
     activityBox("Catálogos externos", state.runs.map(row => event(dateLabel(row.completed_at || row.started_at),
       `${row.matched} coincidencias · ${row.unmatched} pendientes · ${row.errors} errores`)).join("")),
     activityBox("Cobertura del catálogo", coverage),
@@ -1178,6 +1178,12 @@ $("close-card").addEventListener("click",()=> $("card-dialog").close());
 $("card-dialog").addEventListener("click",event=> { if(event.target === $("card-dialog")) $("card-dialog").close(); });
 function updateImportSource() {
   const source = $("import-source").value;
+  const binder = source === "manabox" && $("manabox-mode").value === "binder";
+  $("manabox-mode-field").hidden = source !== "manabox";
+  $("binder-name-field").hidden = !binder;
+  $("binder-name").required = binder;
+  $("binder-name").disabled = !binder;
+  if (binder && !$("binder-name").value && $("csv-file").files[0]) $("binder-name").value = $("csv-file").files[0].name.replace(/\.csv$/i, "");
   const scope = source === "sorted" ? $("import-game").value : "mtg";
   $("import-game-field").hidden = source !== "sorted";
   $("import-game").disabled = source !== "sorted";
@@ -1186,10 +1192,11 @@ function updateImportSource() {
     manabox: "Importa toda tu colección física de Magic desde ManaBox. Las listas de seguimiento se omiten; los decks registrados sin formato se conservan como carpetas. Gundam se conserva.",
     dragon_shield: "Importa el CSV completo de Magic de Dragon Shield, con sus carpetas e impresiones. Gundam se conserva."
   };
-  $("import-scope").textContent = scopeText[source];
-  $("import-confirm-text").textContent = scope ? `Confirmo que la exportación incluye toda mi colección de ${gameName(scope)}.` : "Confirmo que es una exportación de toda la colección.";
+  $("import-scope").textContent = binder ? "Actualiza solo la carpeta indicada de Magic. Conserva las demás carpetas y las operaciones comerciales pendientes." : scopeText[source];
+  $("import-confirm-text").textContent = binder ? "Confirmo que el CSV contiene todas las cartas físicas de esta carpeta." : scope ? `Confirmo que la exportación incluye toda mi colección de ${gameName(scope)}.` : "Confirmo que es una exportación de toda la colección.";
   $("full-confirm").checked = false;
   $("allow-missing-lists").checked = false;
+  $("allow-missing-lists").disabled = binder;
   $("currency").disabled = source === "manabox";
   $("currency").value = source === "manabox" ? "" : (state.imports.find(item=>(item.source || "sorted") === source && (item.game_scope || "") === scope)?.currency || "");
   const pending = state.operations.filter(isPendingOperation);
@@ -1198,15 +1205,20 @@ function updateImportSource() {
   $("reconcile-confirm").checked = false;
   $("reconcile-items").innerHTML = pending.map(operation=>{
     const outsideScope = scope && operation.lines.some(line=>line.game !== scope);
-    return `<label class="check"><input type="checkbox" data-reconcile-id="${operation.id}" ${outsideScope ? "disabled" : ""}> #${operation.id} · ${operation.kind === "sale" ? "Venta" : "Intercambio"} · ${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}${outsideScope ? " · Se conserva pendiente (incluye otro juego)" : ""}</label>`;
+    return `<label class="check"><input type="checkbox" data-reconcile-id="${operation.id}" ${binder || outsideScope ? "disabled" : ""}> #${operation.id} · ${operation.kind === "sale" ? "Venta" : "Intercambio"} · ${esc(dateLabel(operation.created_at))}${operation.party ? ` · ${esc(operation.party)}` : ""}${binder ? " · Se conserva pendiente" : outsideScope ? " · Se conserva pendiente (incluye otro juego)" : ""}</label>`;
   }).join("");
 }
 $("import-source").addEventListener("change",updateImportSource);
 $("import-game").addEventListener("change",updateImportSource);
+$("manabox-mode").addEventListener("change",updateImportSource);
+$("csv-file").addEventListener("change",()=>{
+  if ($("import-source").value === "manabox" && $("manabox-mode").value === "binder" && !$("binder-name").value) $("binder-name").value = $("csv-file").files[0]?.name.replace(/\.csv$/i, "") || "";
+});
 $("import-button").addEventListener("click",()=>{
   $("import-form").reset();
   $("import-source").value = state.imports[0]?.source || "sorted";
   $("import-game").value = state.imports[0]?.game_scope || "";
+  $("manabox-mode").value = state.imports[0]?.folder_scope ? "binder" : "collection";
   updateImportSource();
   $("import-error").textContent = ""; $("import-dialog").showModal();
 });
@@ -1223,6 +1235,7 @@ $("import-form").addEventListener("submit",async event=>{
       "X-Import-Source":$("import-source").value,"X-Allow-Missing-Lists":$("allow-missing-lists").checked?"yes":"no",
       "X-Import-Game":$("import-source").value === "sorted" ? $("import-game").value : "mtg",
       "Content-Type":"application/octet-stream"};
+    if ($("import-source").value === "manabox" && $("manabox-mode").value === "binder") headers["X-Import-Binder"] = encodeURIComponent($("binder-name").value);
     if (!$("commerce-reconcile").hidden) headers["X-Commerce-Reconcile"] = JSON.stringify(reconcile);
     const result = await api("/api/import",{method:"POST",headers,body:file});
     $("import-dialog").close();

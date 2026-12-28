@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +98,19 @@ class GuiTests(unittest.TestCase):
         state = self.get_state()
         self.assertEqual(state["imports"][0]["source"], "manabox")
         self.assertEqual(state["lists"][0]["import_source"], "manabox")
+        del row["Binder Name"], row["Binder Type"]
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=list(row))
+        writer.writeheader()
+        writer.writerow(row)
+        request = Request(self.url + "/api/import", data=buffer.getvalue().encode(),
+                          headers={**headers, "X-Import-Binder": quote("Colección individual")}, method="POST")
+        with urlopen(request, timeout=5) as response:
+            result = json.load(response)
+        self.assertEqual((result["quantity"], result["folder_scope"]), (4, "Colección individual"))
+        state = self.get_state()
+        self.assertEqual(state["imports"][0]["folder_scope"], "Colección individual")
+        self.assertEqual({row["location"] for row in state["rows"]}, {"Magic binder", "Colección individual"})
         self.assertEqual((state["rows"][0]["game"], state["rows"][0]["finish"], state["rows"][0]["quantity"]), ("mtg", "Foil", 2))
 
         gun = dict.fromkeys(tcg.FIELDS, "")
@@ -110,8 +124,9 @@ class GuiTests(unittest.TestCase):
                           headers={**headers, "X-Filename": "Sorted.csv", "X-Import-Source": "sorted", "X-Import-Game": "gun"})
         with urlopen(request, timeout=5) as response:
             result = json.load(response)
-        self.assertEqual((result["scope"], result["quantity"], result["imported_quantity"]), ("gun", 5, 3))
-        self.assertEqual({row["game"]: row["quantity"] for row in self.get_state()["rows"]}, {"mtg": 2, "gun": 3})
+        self.assertEqual((result["scope"], result["quantity"], result["imported_quantity"]), ("gun", 7, 3))
+        self.assertEqual({row["location"]: row["quantity"] for row in self.get_state()["rows"]},
+                         {"Magic binder": 2, "Colección individual": 2, "Gundam": 3})
 
     def test_rejects_unconfirmed_and_cross_origin_import(self):
         token = self.get_state()["token"]

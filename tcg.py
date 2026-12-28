@@ -63,7 +63,7 @@ def status_for(kind, name, parent_name):
     return "collection"
 
 
-def read_snapshot(path, source="sorted", game_scope=None):
+def read_snapshot(path, source="sorted", game_scope=None, binder_name=None):
     path = Path(path)
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
@@ -82,6 +82,18 @@ def read_snapshot(path, source="sorted", game_scope=None):
     if len(fieldnames) != len(set(fieldnames)):
         raise SnapshotImportError("Hay encabezados repetidos.")
     adapter, columns = get_format(source, fieldnames)
+    if binder_name is not None:
+        if source != "manabox" or not binder_name.strip():
+            raise SnapshotImportError("Indica un nombre válido para la carpeta individual de ManaBox.")
+        binder_name = unicodedata.normalize("NFC", binder_name.strip())
+    if source == "manabox":
+        binder_columns = {"Binder Name", "Binder Type"} & set(columns.values())
+        if len(binder_columns) == 1:
+            raise SnapshotImportError("La exportación de ManaBox tiene columnas de carpeta incompletas.")
+        if not binder_columns and binder_name is None:
+            raise SnapshotImportError("Este CSV es de una carpeta o lista individual de ManaBox. Indica el nombre de la carpeta física.")
+        if binder_columns and binder_name is not None:
+            raise SnapshotImportError("Este CSV contiene nombres de carpetas. Selecciona la importación de colección completa.")
 
     raw_rows = []
     groups = {}
@@ -100,7 +112,10 @@ def read_snapshot(path, source="sorted", game_scope=None):
             continue
 
         raw_rows.append((line, raw))
-        row = adapter.convert({columns[key]: value.strip() for key, value in raw.items()}, line, source_warnings)
+        normalized = {columns[key]: value.strip() for key, value in raw.items()}
+        if binder_name is not None:
+            normalized.update({"Binder Name": binder_name, "Binder Type": "binder"})
+        row = adapter.convert(normalized, line, source_warnings)
         if row is None:
             continue
         game = row["Collection"].lower()
@@ -254,7 +269,7 @@ def check_commerce_stock(db):
 
 
 def import_snapshot(db, path, currency=None, allow_missing_lists=False,
-                    allow_historical=False, reconcile_ids=None, source="sorted", game_scope=None):
+                    allow_historical=False, reconcile_ids=None, source="sorted", game_scope=None, binder_name=None):
     adapter = FORMATS.get(source)
     if not adapter:
         raise SnapshotImportError("Formato de importación no admitido.")
@@ -262,27 +277,46 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
         raise SnapshotImportError("El juego seleccionado no es compatible con el formato de importación.")
     scope = adapter.game or game_scope
     try:
-        digest, raw, groups, metadata, warnings = read_snapshot(path, source, scope)
+        digest, raw, groups, metadata, warnings = read_snapshot(path, source, scope, binder_name)
     except csv.Error as error:
         raise SnapshotImportError(f"CSV inválido: {error}") from error
     imported_quantity = sum(group["quantity"] for group in groups.values())
     locations = {key[0] for key in groups}
+    binder_location = next(iter(locations)) if binder_name is not None else None
+    if binder_location:
+        binder_name = binder_location[2]
+        if reconcile_ids:
+            raise SnapshotImportError("La importación de una carpeta individual conserva las operaciones comerciales pendientes.")
 
     try:
         db.execute("BEGIN IMMEDIATE")
         latest = db.execute("SELECT * FROM latest_import").fetchone()
+        target_id = None
+        if binder_location:
+            target = db.execute("SELECT id FROM locations WHERE game=? AND list_type=? AND name=? "
+                                "AND parent_type=? AND parent_name=? AND format=?", binder_location).fetchone()
+            target_id = target[0] if target else None
         current = latest
         if latest:
             current_id = latest["id"]
-            if scope:
+            if binder_location:
+                origin = db.execute("SELECT COALESCE(lo.origin_import_id,go.origin_import_id,h.import_id) "
+                                    "FROM holdings h JOIN locations l ON l.id=h.location_id "
+                                    "LEFT JOIN import_location_origins lo ON lo.import_id=h.import_id AND lo.location_id=h.location_id "
+                                    "LEFT JOIN import_game_origins go ON go.import_id=h.import_id AND go.game=l.game "
+                                    "WHERE h.import_id=? AND h.location_id=? LIMIT 1", (current_id, target_id)).fetchone()
+                current_id = origin[0] if origin else None
+            elif scope:
                 origin = db.execute("SELECT origin_import_id FROM import_game_origins WHERE import_id=? AND game=?",
                                     (current_id, scope)).fetchone()
                 if origin:
                     current_id = origin[0]
-            current = db.execute("SELECT i.*, COALESCE(s.source,'sorted') AS source,s.game_scope FROM imports i "
-                                 "LEFT JOIN import_sources s ON s.import_id=i.id WHERE i.id=?", (current_id,)).fetchone()
+            current = db.execute("SELECT i.*, COALESCE(s.source,'sorted') AS source,s.game_scope,f.location_id AS folder_id FROM imports i "
+                                 "LEFT JOIN import_sources s ON s.import_id=i.id LEFT JOIN import_folder_scopes f ON f.import_id=i.id "
+                                 "WHERE i.id=?", (current_id,)).fetchone()
         same_source = bool(current and current["source"] == source and current["sha256"] == digest and
-                           (scope or current["game_scope"] is None))
+                           (scope or current["game_scope"] is None) and
+                           current["folder_id"] == (target_id if binder_location else None))
         if same_source and reconcile_ids:
             raise SnapshotImportError("Para conciliar operaciones se necesita una instantánea nueva.")
         if same_source and current["currency"] == currency:
@@ -293,6 +327,7 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
                 "quantity": latest["total_quantity"],
                 "imported_quantity": imported_quantity,
                 "source": source, "scope": scope,
+                "folder_scope": binder_name,
                 "warnings": [],
             }
 
@@ -313,8 +348,10 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
                 raise SnapshotImportError("La importación de un juego no puede conciliar operaciones que incluyan otros juegos.")
 
         historical = db.execute(
-            "SELECT id FROM imports WHERE sha256 = ? "
-            "AND id <> COALESCE(?, 0)",
+            "SELECT i.id FROM imports i LEFT JOIN import_folder_scopes f ON f.import_id=i.id "
+            "WHERE i.sha256=? AND i.id<>COALESCE(?,0) AND " +
+            ("f.location_id=?" if binder_location else "f.location_id IS NULL"),
+            (digest, current["id"] if current else None, target_id) if binder_location else
             (digest, current["id"] if current else None),
         ).fetchone()
         if historical and not same_source and not allow_historical:
@@ -331,7 +368,9 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
                 "JOIN latest_import i ON i.id = h.import_id"
             )
         }
-        if scope:
+        if binder_location:
+            previous &= {binder_location}
+        elif scope:
             previous = {location for location in previous if location[0] == scope}
         missing = previous - locations
         if missing and reconcile_ids:
@@ -386,11 +425,13 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
             printing_ids[identity] = ensure_printing(db, identity, info)
 
         retained_rows, retained_quantity = 0, 0
+        retain_filter = "h.location_id<>?" if binder_location else "l.game<>?"
+        retain_value = location_ids[binder_location] if binder_location else scope
         if scope and latest:
             retained_rows, retained_quantity = db.execute(
                 "SELECT COUNT(*), COALESCE(SUM(h.quantity),0) FROM holdings h "
-                "JOIN locations l ON l.id=h.location_id WHERE h.import_id=? AND l.game<>?",
-                (latest["id"], scope)).fetchone()
+                "JOIN locations l ON l.id=h.location_id WHERE h.import_id=? AND " + retain_filter,
+                (latest["id"], retain_value)).fetchone()
         total = imported_quantity + retained_quantity
         cursor = db.execute(
             "INSERT INTO imports "
@@ -401,6 +442,8 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
         )
         import_id = cursor.lastrowid
         db.execute("INSERT INTO import_sources VALUES (?, ?, ?)", (import_id, source, scope))
+        if binder_location:
+            db.execute("INSERT INTO import_folder_scopes VALUES (?, ?)", (import_id, retain_value))
         for game in sorted(GAMES):
             origin_id = import_id
             if scope and game != scope and latest:
@@ -429,7 +472,14 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
         if retained_rows:
             db.execute("INSERT INTO holdings SELECT ?,h.location_id,h.printing_id,h.board,h.condition,"
                        "h.quantity,h.market_price_minor,h.market_status FROM holdings h JOIN locations l ON l.id=h.location_id "
-                       "WHERE h.import_id=? AND l.game<>?", (import_id, latest["id"], scope))
+                       "WHERE h.import_id=? AND " + retain_filter, (import_id, latest["id"], retain_value))
+            db.execute("INSERT INTO import_location_origins SELECT ?, h.location_id, "
+                       "COALESCE(lo.origin_import_id,go.origin_import_id,h.import_id) "
+                       "FROM holdings h JOIN locations l ON l.id=h.location_id "
+                       "LEFT JOIN import_location_origins lo ON lo.import_id=h.import_id AND lo.location_id=h.location_id "
+                       "LEFT JOIN import_game_origins go ON go.import_id=h.import_id AND go.game=l.game "
+                       "WHERE h.import_id=? AND " + retain_filter + " GROUP BY h.location_id",
+                       (import_id, latest["id"], retain_value))
         db.executemany(
             "INSERT INTO import_warnings VALUES (?, ?, ?)",
             [(import_id, code, detail) for code, detail in warnings],
@@ -448,6 +498,7 @@ def import_snapshot(db, path, currency=None, allow_missing_lists=False,
         "quantity": total,
         "imported_quantity": imported_quantity,
         "source": source, "scope": scope,
+        "folder_scope": binder_name,
         "source_rows": len(raw),
         "consolidated_rows": len(groups) + retained_rows,
         "warnings": warnings,
@@ -555,6 +606,7 @@ def build_parser():
                                help="aplicación de origen (predeterminada: sorted)")
     import_parser.add_argument("--game-scope", choices=sorted(GAMES),
                                help="actualizar únicamente un juego de una exportación compatible")
+    import_parser.add_argument("--binder-name", help="importar una carpeta física individual de ManaBox")
     import_parser.add_argument("--currency")
     import_parser.add_argument("--allow-missing-lists", action="store_true")
     import_parser.add_argument("--allow-historical", action="store_true")
@@ -597,7 +649,7 @@ def main(argv=None):
                     allow_missing_lists=args.allow_missing_lists,
                     allow_historical=args.allow_historical,
                     reconcile_ids=[] if args.keep_commerce else args.reconcile_operation,
-                    source=args.source, game_scope=args.game_scope,
+                    source=args.source, game_scope=args.game_scope, binder_name=args.binder_name,
                 )
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             elif args.command == "summary":

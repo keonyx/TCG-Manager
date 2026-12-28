@@ -122,6 +122,18 @@ CREATE TABLE IF NOT EXISTS import_game_origins (
   PRIMARY KEY(import_id, game)
 );
 
+CREATE TABLE IF NOT EXISTS import_folder_scopes (
+  import_id INTEGER PRIMARY KEY REFERENCES imports(id),
+  location_id INTEGER NOT NULL REFERENCES locations(id)
+);
+
+CREATE TABLE IF NOT EXISTS import_location_origins (
+  import_id INTEGER NOT NULL REFERENCES imports(id),
+  location_id INTEGER NOT NULL REFERENCES locations(id),
+  origin_import_id INTEGER NOT NULL REFERENCES imports(id),
+  PRIMARY KEY(import_id, location_id)
+);
+
 CREATE TABLE IF NOT EXISTS source_rows (
   import_id INTEGER NOT NULL REFERENCES imports(id),
   row_number INTEGER NOT NULL,
@@ -294,7 +306,8 @@ CREATE VIEW inventory AS
            u.source_url
     FROM stock h JOIN locations l ON l.id=h.location_id
     LEFT JOIN import_game_origins origin ON origin.import_id=h.import_id AND origin.game=l.game
-    JOIN imports original ON original.id=COALESCE(origin.origin_import_id,h.import_id)
+    LEFT JOIN import_location_origins lo ON lo.import_id=h.import_id AND lo.location_id=h.location_id
+    JOIN imports original ON original.id=COALESCE(lo.origin_import_id,origin.origin_import_id,h.import_id)
     LEFT JOIN import_sources src ON src.import_id=original.id
     LEFT JOIN current_price_updates u ON u.printing_id=h.printing_id
   )
@@ -346,8 +359,9 @@ CREATE VIEW price_history AS
   JOIN cards c ON c.id = p.card_id
   JOIN locations l ON l.id = h.location_id
   LEFT JOIN import_game_origins origin ON origin.import_id=h.import_id AND origin.game=l.game
+  LEFT JOIN import_location_origins lo ON lo.import_id=h.import_id AND lo.location_id=h.location_id
   LEFT JOIN import_sources src ON src.import_id=i.id
-  WHERE origin.origin_import_id IS NULL OR origin.origin_import_id=i.id;
+  WHERE COALESCE(lo.origin_import_id,origin.origin_import_id,i.id)=i.id;
 
 DROP VIEW IF EXISTS enriched_inventory;
 CREATE VIEW enriched_inventory AS

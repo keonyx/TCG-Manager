@@ -56,7 +56,7 @@ Para actualizar tu inventario, vuelve a exportar toda la colección desde Sorted
 | Aplicación de origen | Juego | Alcance de la importación |
 | --- | --- | --- |
 | Sorted | Magic y Gundam | Instantánea completa o actualización de un juego seleccionado |
-| ManaBox | Magic | Colección física de Magic; conserva Gundam |
+| ManaBox | Magic | Colección física completa o carpeta individual; conserva Gundam |
 | Dragon Shield MTG Card Manager | Magic | Colección física de Magic; conserva Gundam |
 
 1. Exporta el CSV de toda tu colección de Magic desde el menú de exportación correspondiente de [ManaBox](https://www.manabox.app/guides/collection/import-export/) o Dragon Shield.
@@ -65,6 +65,8 @@ Para actualizar tu inventario, vuelve a exportar toda la colección desde Sorted
 4. Revisa **Actividad** y **Sincronizar** para comprobar las advertencias de importación y completar las fichas del catálogo.
 
 En ManaBox, los binders representan las cartas que posees. Las listas de seguimiento y los proxies explícitos quedan fuera del inventario físico. Los decks registrados sin formato ni secciones se conservan como carpetas con su nombre, para que puedas organizarlos desde TCG Manager. Los costes de compra se mantienen en el historial original del CSV y las valoraciones de mercado se obtienen después de sincronizar los catálogos y actualizar precios. [Documentación de binders y listas](https://www.manabox.app/guides/collection/faq/).
+
+Para un CSV exportado desde un solo binder de ManaBox (sin las columnas `Binder Name` y `Binder Type`), selecciona **ManaBox > Carpeta individual**, indica el nombre de la carpeta y confirma que contiene todas sus cartas físicas. Se reemplaza únicamente esa carpeta, se conservan las demás de Magic y Gundam con sus fuentes y precios, y las operaciones comerciales quedan pendientes. También puedes importar otras carpetas por separado. Esta modalidad se ha validado con una exportación real de 330 cartas.
 
 En Dragon Shield se conservan las carpetas, impresión, cantidad, condición, idioma y referencias de las columnas `MARKET` o `TREND`. Las cantidades marcadas para intercambio permanecen en las filas originales; su disponibilidad se puede organizar posteriormente. Las operaciones comerciales que incluyan Gundam quedan pendientes de conciliación al importar solamente Magic.
 
@@ -154,6 +156,7 @@ También puedes importar una exportación completa de Sorted mediante la línea 
 py -3 tcg.py import "C:\ruta\Sorted_collection.csv" --full
 py -3 tcg.py import "C:\ruta\Sorted_collection.csv" --full --game-scope gun
 py -3 tcg.py import "C:\ruta\ManaBox.csv" --full --source manabox
+py -3 tcg.py import "C:\ruta\Binder.csv" --full --source manabox --binder-name "Mi colección"
 py -3 tcg.py import "C:\ruta\DragonShield.csv" --full --source dragon_shield --currency USD
 py -3 tcg.py summary
 py -3 tcg.py catalog-sync
@@ -210,7 +213,7 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 | **0.5.0** | Deck Builder inteligente a partir de la colección local o de listas publicadas, consulta de cartas faltantes, planes persistentes, análisis y optimización de decks existentes, propuestas con cartas locales o de catálogo externo y aplicación de mejoras con control del stock. 64 pruebas automatizadas superadas. |
 | **0.6.0** | Agrupación por impresión exacta, precios editables y actualizables desde Scryfall y TCGCSV, historial de valoraciones y revisión de incidencias. Primera versión del simulador de entrenamiento, duelos y comparación de mejoras. 77 pruebas y 5.000 partidas verificadas. |
 | **0.7.0** | Ampliación del simulador con pila de Magic, prioridades, contrarrestos, costes, objetivos, efectos activados y combos. Gundam incorpora efectos de Deploy, Burst, vínculos, comandos como pilotos y recuperación de unidades. Informes de cobertura y secuencias controladas, con 94 pruebas y 7.000 partidas verificadas. |
-| **0.8.0-dev** | Adaptadores de importación de ManaBox y Dragon Shield, selección de la aplicación de origen, conservación del inventario y la valoración de Gundam al actualizar Magic y trazabilidad por juego. |
+| **0.8.0-dev** | Adaptadores de importación de ManaBox y Dragon Shield, selección de la aplicación de origen, conservación del inventario y la valoración de Gundam al actualizar Magic, importación individual de binders de ManaBox validada con un CSV real y trazabilidad por juego y carpeta. |
 
 Consulta el [CHANGELOG](CHANGELOG.md) para conocer el detalle de cada lanzamiento. Las etiquetas Git `v0.1.0` a `v0.7.0` permiten consultar el código de cada versión.
 

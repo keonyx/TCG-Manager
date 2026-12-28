@@ -61,8 +61,10 @@ class Application:
             db.execute("BEGIN")
             rows, lists, conflicts = organizer.inventory_state(db)
             validations = deck_validation.validate_decks(db, rows, lists)
-            imports = query_rows(db, "SELECT i.*, COALESCE(s.source,'sorted') AS source, s.game_scope "
-                                    "FROM imports i LEFT JOIN import_sources s ON s.import_id=i.id ORDER BY i.id DESC LIMIT 30")
+            imports = query_rows(db, "SELECT i.*, COALESCE(s.source,'sorted') AS source, s.game_scope, l.name AS folder_scope "
+                                    "FROM imports i LEFT JOIN import_sources s ON s.import_id=i.id "
+                                    "LEFT JOIN import_folder_scopes f ON f.import_id=i.id LEFT JOIN locations l ON l.id=f.location_id "
+                                    "ORDER BY i.id DESC LIMIT 30")
             warnings = query_rows(db, "SELECT code, detail FROM import_warnings WHERE "
                                       "import_id=(SELECT MAX(id) FROM imports)")
             reviews = query_rows(db, "SELECT * FROM review_notes WHERE status='open' ORDER BY id")
@@ -89,7 +91,7 @@ class Application:
             db.execute("BEGIN")
             return operation(db, data, self.db_path.parent / "cache")
 
-    def import_csv(self, name, raw, currency, reconcile_ids=None, source="sorted", allow_missing_lists=False, game_scope=None):
+    def import_csv(self, name, raw, currency, reconcile_ids=None, source="sorted", allow_missing_lists=False, game_scope=None, binder_name=None):
         if not self.write_lock.acquire(blocking=False):
             raise RuntimeError("Hay otra operación en curso.")
         try:
@@ -104,7 +106,8 @@ class Application:
                 file.write_bytes(raw)
                 with closing(self.connect()) as db:
                     return tcg.import_snapshot(db, file, currency=currency, reconcile_ids=reconcile_ids,
-                                               source=source, allow_missing_lists=allow_missing_lists, game_scope=game_scope)
+                                               source=source, allow_missing_lists=allow_missing_lists, game_scope=game_scope,
+                                               binder_name=binder_name)
         finally:
             self.write_lock.release()
 
@@ -235,7 +238,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = app.import_csv(unquote(self.headers.get("X-Filename", "collection.csv")),
                                         raw, currency, reconcile_ids, source=source,
                                         allow_missing_lists=self.headers.get("X-Allow-Missing-Lists") == "yes",
-                                        game_scope=self.headers.get("X-Import-Game") or None)
+                                        game_scope=self.headers.get("X-Import-Game") or None,
+                                        binder_name=unquote(self.headers["X-Import-Binder"]) if "X-Import-Binder" in self.headers else None)
                 self.send_json(200, result)
             elif path == "/api/sync":
                 app.start_sync(refresh=self.headers.get("X-Catalog-Refresh") == "yes")
