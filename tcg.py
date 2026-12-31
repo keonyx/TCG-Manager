@@ -18,7 +18,7 @@ from import_formats import FIELDS, MARKET, FORMATS, SnapshotImportError, adapter
 
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "0.8.0-dev"
+VERSION = "0.8.0"
 GAMES = {"mtg", "gun"}
 
 

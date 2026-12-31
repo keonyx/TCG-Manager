@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.8.0-dev
+## 0.8.0 — 2026-12-31
 
 - Primera ampliación de importación de colecciones mediante adaptadores CSV para ManaBox y Dragon Shield (Magic), conservando el importador de Sorted para Magic y Gundam. Las filas originales se archivan para conservar los datos del proveedor, incluidos los costes de compra y las marcas de intercambio.
 - Importaciones por juego con protección de las existencias de Gundam, origen de precios, fecha de las valoraciones y operaciones comerciales pendientes. Esquema SQLite 8 con trazabilidad de la fuente y el origen de cada instantánea por juego.
+- Compatibilidad con exportaciones de carpetas individuales de ManaBox. Importación acumulativa de copias faltantes o adicionales, conservación del inventario previo y trazabilidad de valoración por carpeta. Los conflictos de nombres generan una carpeta diferenciada y la reimportación del mismo CSV evita volver a añadir copias.
+- Validación de una exportación real de ManaBox de 330 copias e impresiones, verificadas con sus identificadores de Scryfall. La prueba acumulativa mantuvo las 6.033 cartas anteriores, sus valoraciones y 10 decks. La exportación completa de ManaBox y Dragon Shield se probaron con datos sintéticos; queda pendiente la comprobación con exportaciones reales de colección completa y de Dragon Shield.
+- Distribución pública con inventario SQLite vacío, documentación de instalación, actualización e importación, y 109 pruebas automatizadas superadas.
 
 ## 0.7.0 — 2026-12-27
 

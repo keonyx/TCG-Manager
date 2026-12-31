@@ -1,4 +1,4 @@
-# TCG Manager v0.8.0-dev
+# TCG Manager v0.8.0
 
 Gestor local de la colección Magic: The Gathering y Gundam Card Game. SQLite conserva las cantidades, decks, variantes e historial de las importaciones compatibles.
 
@@ -15,7 +15,7 @@ Una impresión identifica la carta por juego, edición, número de coleccionista
 
 La base de datos se crea automáticamente en `data/tcg.sqlite3` al iniciar la aplicación si el archivo todavía no existe. Cada instalación conserva su propia colección, decks, carpetas, valoraciones e historial comercial en ese archivo local. El repositorio incluye el esquema, el código de importación y las pruebas con datos sintéticos.
 
-La versión estable **0.7.0** admite el CSV completo de Sorted. En la rama de desarrollo **0.8.0-dev** se incorporan también los CSV de colección de ManaBox y Dragon Shield para Magic. La importación de colecciones de otras aplicaciones de Gundam se incorporará mediante nuevos adaptadores cuando se disponga de sus formatos.
+La versión estable **0.8.0** admite la importación desde Sorted para Magic y Gundam, y amplía las opciones para Magic con ManaBox. Incluye un adaptador experimental de Dragon Shield probado con datos sintéticos. La estructura de importación permite incorporar otros formatos de Gundam cuando se disponga de sus exportaciones.
 
 ## Requisitos
 
@@ -38,6 +38,8 @@ La interfaz se abre en el navegador en `http://127.0.0.1:8765`. Permite consulta
 
 La interfaz conecta exclusivamente a la dirección local `127.0.0.1`. El servidor se detiene con Ctrl+C en su consola.
 
+Para actualizar una instalación existente, guarda una copia de seguridad de `data/tcg.sqlite3`, conserva ese archivo con tu colección y utiliza el código de la nueva versión. La versión 0.8.0 migra automáticamente al esquema SQLite 8 al iniciar. Si instalas desde el ZIP en una carpeta nueva, su base inicial estará vacía hasta que importes tu colección o restaures tu propio archivo SQLite.
+
 ### Primera importación desde Sorted
 
 1. Abre [Sorted: TCG Collection Manager](https://play.google.com/store/apps/details?id=com.ccc.tcgsorted) en tu teléfono ([iOS](https://apps.apple.com/app/sorted-tcg-collection-manager/id6756323940)). Utiliza su función de exportación y elige **CSV** para exportar toda tu colección de Magic y Gundam, incluyendo las carpetas, decks, cantidades, condiciones y variantes.
@@ -51,13 +53,13 @@ El importador conserva las columnas de identidad de Sorted, como `Collection`, `
 
 Para actualizar tu inventario, vuelve a exportar toda la colección desde Sorted y repite la importación. TCG Manager conserva el historial y comprueba que la instantánea sea completa antes de aplicar los cambios.
 
-### Importar desde ManaBox o Dragon Shield (0.8.0-dev)
+### Importar desde ManaBox o Dragon Shield (0.8.0)
 
-| Aplicación de origen | Juego | Alcance de la importación |
-| --- | --- | --- |
-| Sorted | Magic y Gundam | Instantánea completa o actualización de un juego seleccionado |
-| ManaBox | Magic | Colección física completa o carpeta individual; conserva Gundam |
-| Dragon Shield MTG Card Manager | Magic | Colección física de Magic; conserva Gundam |
+| Aplicación de origen | Juego | Alcance de la importación | Estado de validación |
+| --- | --- | --- | --- |
+| Sorted | Magic y Gundam | Instantánea completa o actualización de un juego seleccionado | Verificado con exportaciones reales |
+| ManaBox | Magic | Colección física completa o carpeta individual; conserva Gundam | Carpeta individual y modalidad acumulativa verificadas con un CSV real; colección completa probada con datos sintéticos |
+| Dragon Shield MTG Card Manager | Magic | Colección física de Magic; conserva Gundam | Experimental; pendiente una exportación real |
 
 1. Exporta el CSV de toda tu colección de Magic desde el menú de exportación correspondiente de [ManaBox](https://www.manabox.app/guides/collection/import-export/) o Dragon Shield.
 2. En **Importar CSV**, selecciona la aplicación de origen y su archivo CSV. Las exportaciones de Dragon Shield con el marcador `sep=,` también son compatibles. Indica la moneda del precio de mercado cuando corresponda.
@@ -166,7 +168,7 @@ py -3 tcg.py summary
 py -3 tcg.py catalog-sync
 ```
 
-Cada importación reemplaza el estado vigente y conserva el historial. Un CSV incompleto se rechaza si desaparecen listas existentes; `--allow-missing-lists` solo debe usarse cuando esas listas se eliminaron o renombraron intencionalmente.
+Las importaciones por instantánea reemplazan el alcance seleccionado y conservan el historial. Con `--merge-mode missing` o `--merge-mode all`, ManaBox amplía la colección conservando las existencias anteriores. Un CSV por instantánea se rechaza si desaparecen listas existentes; `--allow-missing-lists` solo debe usarse cuando esas listas se eliminaron o renombraron intencionalmente.
 
 ## Pruebas
 
@@ -196,7 +198,7 @@ py -3 tcg.py catalog-status
 py -3 tcg.py export "data/inventario_enriquecido.csv" --enriched
 ```
 
-Scryfall verifica set, número de coleccionista, idioma, nombre y acabado. Deckodex descarga el catálogo completo de Gundam una vez y valida el set, el nombre y el identificador `cardId`, incluidas variantes `_p1`. Las variantes físicas y los precios siguen sujetos a los datos de Sorted.
+Scryfall verifica set, número de coleccionista, idioma, nombre y acabado. Deckodex descarga el catálogo completo de Gundam una vez y valida el set, el nombre y el identificador `cardId`, incluidas variantes `_p1`. Las variantes físicas se conservan según la exportación de origen y las valoraciones pueden actualizarse con precios de mercado verificados.
 
 La caché evita llamadas repetidas durante 24 horas para Scryfall y una hora para Deckodex. `--refresh` fuerza una consulta nueva. Si hay errores o coincidencias pendientes, `catalog-sync` devuelve código de salida 1 y registra las causas en `catalog_sync_issues`.
 
@@ -217,7 +219,7 @@ La apertura de una base local de la 0.1.0 aplica el esquema de la 0.2.0. Conserv
 | **0.5.0** | Deck Builder inteligente a partir de la colección local o de listas publicadas, consulta de cartas faltantes, planes persistentes, análisis y optimización de decks existentes, propuestas con cartas locales o de catálogo externo y aplicación de mejoras con control del stock. 64 pruebas automatizadas superadas. |
 | **0.6.0** | Agrupación por impresión exacta, precios editables y actualizables desde Scryfall y TCGCSV, historial de valoraciones y revisión de incidencias. Primera versión del simulador de entrenamiento, duelos y comparación de mejoras. 77 pruebas y 5.000 partidas verificadas. |
 | **0.7.0** | Ampliación del simulador con pila de Magic, prioridades, contrarrestos, costes, objetivos, efectos activados y combos. Gundam incorpora efectos de Deploy, Burst, vínculos, comandos como pilotos y recuperación de unidades. Informes de cobertura y secuencias controladas, con 94 pruebas y 7.000 partidas verificadas. |
-| **0.8.0-dev** | Adaptadores de importación de ManaBox y Dragon Shield, selección de la aplicación de origen, conservación del inventario y la valoración de Gundam al actualizar Magic, importación individual y acumulativa de ManaBox validada con un CSV real y trazabilidad por juego y carpeta. |
+| **0.8.0** | Importaciones por juego y nuevas modalidades de ManaBox, incluida la incorporación de copias físicas adicionales y faltantes sin perder las existencias anteriores. Trazabilidad de fuentes, precios y carpetas, protección ante reimportaciones y adaptación experimental de Dragon Shield. Verificación de 330 impresiones de ManaBox y 109 pruebas automatizadas. |
 
-Consulta el [CHANGELOG](CHANGELOG.md) para conocer el detalle de cada lanzamiento. Las etiquetas Git `v0.1.0` a `v0.7.0` permiten consultar el código de cada versión.
+Consulta el [CHANGELOG](CHANGELOG.md) para conocer el detalle de cada lanzamiento. Las etiquetas Git `v0.1.0` a `v0.8.0` permiten consultar el código de cada versión.
 
